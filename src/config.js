@@ -4,7 +4,7 @@
 // Formato internacional sin "+" ni espacios, como lo pide wa.me.
 export const WHATSAPP_NUMERO = "5491125322786";
 
-export const META_PIXEL_ID = "917173001433329";
+export const META_PIXEL_ID = "2276558769547146";
 
 // El precio de lista (el general) es el de efectivo/transferencia mas este
 // recargo.
