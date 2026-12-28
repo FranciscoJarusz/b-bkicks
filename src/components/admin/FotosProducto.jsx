@@ -102,7 +102,7 @@ export default function FotosProducto({ producto, token, avisar, recargar }) {
     return (
         <>
             {fotos.length > 0 && (
-                <ul className="grid grid-cols-3 gap-2">
+                <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                     {fotos.map((foto, indice) => (
                         <li
                             key={foto.id_imagen}
@@ -161,7 +161,7 @@ export default function FotosProducto({ producto, token, avisar, recargar }) {
                 </ul>
             )}
 
-            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-1">
+            <div className="grid gap-2 sm:grid-cols-2">
                 <label className={`${BOTON.contorno} min-w-0 font-medium`}>
                     <input
                         key={archivosKey}

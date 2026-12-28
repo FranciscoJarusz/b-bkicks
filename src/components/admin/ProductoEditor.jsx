@@ -222,92 +222,108 @@ export default function ProductoEditor({
     }
 
     return (
-        <div className="grid gap-4 border-t border-black/10 bg-black/2 p-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-5">
-            <Bloque titulo="Talles y precios">
-                {producto.producto_talle.length === 0 ? (
-                    <p className="text-sm text-black/50">
-                        Todavía no tiene talles: sin talles no se puede comprar.
-                    </p>
-                ) : (
-                    <>
-                        <div
-                            className={`hidden gap-3 px-3 ${ETIQUETA} sm:grid ${columnas}`}
-                        >
-                            <span>Talle</span>
-                            {!esEncargo && <span>Stock</span>}
-                            <span>Precio (USD)</span>
-                        </div>
-                        <ul className="flex flex-col gap-2">
-                            {producto.producto_talle.map((variante) => (
-                                <FilaTalle
-                                    key={variante.id_talle}
-                                    variante={variante}
-                                    producto={producto}
-                                    esEncargo={esEncargo}
-                                    columnas={columnas}
-                                    pendingKey={pendingKey}
-                                    onCambiar={(field, value) =>
-                                        editarVariante(
-                                            variante.id_talle,
-                                            field,
-                                            value
-                                        )
-                                    }
-                                    onGuardar={saveVariante}
-                                    onBorrar={deleteVariante}
-                                />
-                            ))}
-                        </ul>
-                    </>
-                )}
+        // En pantallas grandes, dos columnas de alto parecido. En el celular las
+        // columnas desaparecen (contents) y queda una sola lista.
+        <div className="grid gap-4 border-t border-black/10 bg-black/2 p-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:px-5">
+            <div className={COLUMNA}>
+                <Bloque titulo="Talles y precios">
+                    {producto.producto_talle.length === 0 ? (
+                        <p className="text-sm text-black/50">
+                            Todavía no tiene talles: sin talles no se puede
+                            comprar.
+                        </p>
+                    ) : (
+                        <>
+                            <div
+                                className={`hidden gap-3 px-3 ${ETIQUETA} sm:grid ${columnas}`}
+                            >
+                                <span>Talle</span>
+                                {!esEncargo && <span>Stock</span>}
+                                <span>Precio (USD)</span>
+                            </div>
+                            <ul className="flex flex-col gap-2">
+                                {producto.producto_talle.map((variante) => (
+                                    <FilaTalle
+                                        key={variante.id_talle}
+                                        variante={variante}
+                                        producto={producto}
+                                        esEncargo={esEncargo}
+                                        columnas={columnas}
+                                        pendingKey={pendingKey}
+                                        onCambiar={(field, value) =>
+                                            editarVariante(
+                                                variante.id_talle,
+                                                field,
+                                                value
+                                            )
+                                        }
+                                        onGuardar={saveVariante}
+                                        onBorrar={deleteVariante}
+                                    />
+                                ))}
+                            </ul>
+                        </>
+                    )}
 
-                <form
-                    onSubmit={handleAddVariant}
-                    className={`grid gap-3 border-t border-black/10 pt-4 ${esEncargo ? "sm:grid-cols-[minmax(0,1fr)_auto]" : "sm:grid-cols-[minmax(0,1fr)_120px_auto]"} sm:items-end`}
-                >
-                    <label className="flex flex-col gap-1.5">
-                        <span className={ETIQUETA}>Agregar talle</span>
-                        <input
-                            value={newVariant.talle}
-                            onChange={(event) =>
-                                setNewVariant((prev) => ({
-                                    ...prev,
-                                    talle: event.target.value,
-                                }))
-                            }
-                            className={INPUT}
-                            placeholder="Ej: 10 US"
-                        />
-                    </label>
-                    {!esEncargo && (
+                    <form
+                        onSubmit={handleAddVariant}
+                        className={`grid gap-3 border-t border-black/10 pt-4 ${esEncargo ? "sm:grid-cols-[minmax(0,1fr)_auto]" : "sm:grid-cols-[minmax(0,1fr)_120px_auto]"} sm:items-end`}
+                    >
                         <label className="flex flex-col gap-1.5">
-                            <span className={ETIQUETA}>Stock</span>
+                            <span className={ETIQUETA}>Agregar talle</span>
                             <input
-                                type="number"
-                                min="0"
-                                value={newVariant.stock}
+                                value={newVariant.talle}
                                 onChange={(event) =>
                                     setNewVariant((prev) => ({
                                         ...prev,
-                                        stock: event.target.value,
+                                        talle: event.target.value,
                                     }))
                                 }
                                 className={INPUT}
-                                placeholder="0"
+                                placeholder="Ej: 10 US"
                             />
                         </label>
-                    )}
-                    <button
-                        type="submit"
-                        disabled={pendingKey === "new"}
-                        className={BOTON.primario}
-                    >
-                        {pendingKey === "new" ? "Agregando..." : "Agregar"}
-                    </button>
-                </form>
-            </Bloque>
+                        {!esEncargo && (
+                            <label className="flex flex-col gap-1.5">
+                                <span className={ETIQUETA}>Stock</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={newVariant.stock}
+                                    onChange={(event) =>
+                                        setNewVariant((prev) => ({
+                                            ...prev,
+                                            stock: event.target.value,
+                                        }))
+                                    }
+                                    className={INPUT}
+                                    placeholder="0"
+                                />
+                            </label>
+                        )}
+                        <button
+                            type="submit"
+                            disabled={pendingKey === "new"}
+                            className={BOTON.primario}
+                        >
+                            {pendingKey === "new" ? "Agregando..." : "Agregar"}
+                        </button>
+                    </form>
+                </Bloque>
 
-            <div className="flex flex-col gap-4">
+                <Bloque
+                    titulo={`Fotos (${producto.producto_imagen?.length ?? 0})`}
+                >
+                    <FotosProducto
+                        producto={producto}
+                        token={token}
+                        avisar={avisar}
+                        recargar={recargar}
+                    />
+                </Bloque>
+            </div>
+
+            <div className={COLUMNA}>
                 <Bloque titulo="Datos">
                     <DatosProducto
                         producto={producto}
@@ -343,49 +359,47 @@ export default function ProductoEditor({
                     />
                 </Bloque>
 
-                <Bloque
-                    titulo={`Fotos (${producto.producto_imagen?.length ?? 0})`}
-                >
-                    <FotosProducto
-                        producto={producto}
-                        token={token}
-                        avisar={avisar}
-                        recargar={recargar}
-                    />
-                </Bloque>
-
                 <Bloque titulo="Dónde se muestra">
-                    <button
-                        type="button"
-                        disabled={pendingKey === "archivar"}
-                        onClick={() =>
-                            guardarProducto(
-                                "archivar",
-                                { archivado: !producto.archivado },
-                                producto.archivado
-                                    ? `"${producto.nombre}" volvió a la tienda.`
-                                    : `"${producto.nombre}" archivado: no se ve en la tienda y lo podés recuperar cuando quieras.`
-                            )
-                        }
-                        className={BOTON.contorno}
-                    >
-                        {producto.archivado
-                            ? "Volver a mostrar"
-                            : "Archivar (ocultar de la tienda)"}
-                    </button>
-                    <button
-                        type="button"
-                        disabled={pendingKey === "lista"}
-                        onClick={pasarDeLista}
-                        className={BOTON.contorno}
-                    >
-                        {esEncargo ? "Pasar a Catálogo" : "Pasar a Encargos"}
-                    </button>
+                    <p className="text-sm text-black/50">
+                        Archivar lo oculta de la tienda sin borrarlo.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            disabled={pendingKey === "archivar"}
+                            onClick={() =>
+                                guardarProducto(
+                                    "archivar",
+                                    { archivado: !producto.archivado },
+                                    producto.archivado
+                                        ? `"${producto.nombre}" volvió a la tienda.`
+                                        : `"${producto.nombre}" archivado: no se ve en la tienda y lo podés recuperar cuando quieras.`
+                                )
+                            }
+                            className={BOTON.contorno}
+                        >
+                            {producto.archivado
+                                ? "Volver a mostrar"
+                                : "Archivar"}
+                        </button>
+                        <button
+                            type="button"
+                            disabled={pendingKey === "lista"}
+                            onClick={pasarDeLista}
+                            className={BOTON.contorno}
+                        >
+                            {esEncargo
+                                ? "Pasar a Catálogo"
+                                : "Pasar a Encargos"}
+                        </button>
+                    </div>
                 </Bloque>
             </div>
         </div>
     );
 }
+
+const COLUMNA = "contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4";
 
 function Bloque({ titulo, children }) {
     return (
