@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase.js";
 import LoginAdmin from "@/components/admin/LoginAdmin.jsx";
 import ProductosAdmin from "@/components/admin/ProductosAdmin.jsx";
 import ReelsAdmin from "@/components/admin/ReelsAdmin.jsx";
+import DescuentosAdmin from "@/components/admin/DescuentosAdmin.jsx";
 import PedidosAdmin from "@/components/admin/PedidosAdmin.jsx";
 import { BOTON } from "@/components/admin/lib/estilos.js";
+import { contarPedidos } from "@/components/admin/lib/pedidos.js";
 
 const ADMIN_EMAIL =
     import.meta.env.PUBLIC_ADMIN_EMAIL?.trim().toLowerCase() ?? "";
@@ -12,6 +14,7 @@ const ADMIN_EMAIL =
 const TABS = [
     { id: "catalogo", label: "Catalogo" },
     { id: "encargos", label: "Encargos" },
+    { id: "descuentos", label: "Descuentos" },
     { id: "reels", label: "Reels" },
     { id: "pedidos", label: "Pedidos" },
 ];
@@ -25,6 +28,7 @@ export default function AdminPanel() {
     const [listo, setListo] = useState(false);
     const [status, setStatus] = useState(TEXTO_INGRESO);
     const [tab, setTab] = useState("catalogo");
+    const [conteos, setConteos] = useState({});
 
     useEffect(() => {
         let alive = true;
@@ -61,6 +65,23 @@ export default function AdminPanel() {
             setStatus("Esta cuenta no esta habilitada para el panel.");
         }
     }, [session, isAuthorized]);
+
+    const actualizarConteos = useCallback(() => {
+        contarPedidos().then(setConteos);
+    }, []);
+
+    // Al entrar, y cada vez que se vuelve a esta pestaña del navegador: el
+    // panel suele quedar abierto y los pedidos llegan mientras tanto.
+    useEffect(() => {
+        if (!isAuthorized) return;
+
+        actualizarConteos();
+        const alVolver = () => {
+            if (document.visibilityState === "visible") actualizarConteos();
+        };
+        document.addEventListener("visibilitychange", alVolver);
+        return () => document.removeEventListener("visibilitychange", alVolver);
+    }, [isAuthorized, actualizarConteos]);
 
     if (!listo) {
         return (
@@ -106,7 +127,7 @@ export default function AdminPanel() {
 
                     <nav
                         aria-label="Secciones del panel"
-                        className="grid grid-cols-2 gap-2 sm:flex"
+                        className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
                     >
                         {TABS.map((item) => (
                             <button
@@ -123,6 +144,22 @@ export default function AdminPanel() {
                                 }`}
                             >
                                 {item.label}
+                                {item.id === "pedidos" &&
+                                    conteos["por-confirmar"] > 0 && (
+                                        <span
+                                            className={`ml-2 inline-flex min-w-5 justify-center rounded-full px-1.5 py-0.5 text-xs font-bold ${
+                                                tab === item.id
+                                                    ? "bg-secondary text-primary"
+                                                    : "bg-primary text-secondary"
+                                            }`}
+                                        >
+                                            {conteos["por-confirmar"]}
+                                            <span className="sr-only">
+                                                {" "}
+                                                por confirmar
+                                            </span>
+                                        </span>
+                                    )}
                             </button>
                         ))}
                     </nav>
@@ -131,8 +168,13 @@ export default function AdminPanel() {
                 <div className="border-t border-black/10 pt-8 md:pt-10">
                     {tab === "reels" ? (
                         <ReelsAdmin />
+                    ) : tab === "descuentos" ? (
+                        <DescuentosAdmin />
                     ) : tab === "pedidos" ? (
-                        <PedidosAdmin />
+                        <PedidosAdmin
+                            conteos={conteos}
+                            actualizarConteos={actualizarConteos}
+                        />
                     ) : (
                         // Cada pestaña arranca de cero: sin seleccion ni
                         // producto abierto de la otra.

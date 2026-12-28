@@ -3,6 +3,8 @@ import AgregarAlCarrito from "@/components/ui/AgregarAlCarrito.jsx";
 import EncargarPorWhatsApp from "@/components/ui/EncargarPorWhatsApp.jsx";
 import GaleriaImagenes from "@/components/ui/GaleriaImagenes.jsx";
 import PrecioProducto from "@/components/ui/PrecioProducto.jsx";
+import { productosDelEvento } from "@/utils/meta.js";
+import { precioDeLista } from "@/utils/precios.js";
 
 interface Props {
     modo?: "catalogo" | "encargo";
@@ -137,7 +139,8 @@ const esEncargo = modo === "encargo";
     define:vars={{
         nombre: producto.name,
         categoria: producto.category,
-        valor: producto.price,
+        valor: precioDeLista(producto.price),
+        productos: productosDelEvento([producto]),
     }}
 >
     function trackViewContent() {
@@ -145,6 +148,7 @@ const esEncargo = modo === "encargo";
             window.fbq("track", "ViewContent", {
                 content_name: nombre,
                 content_category: categoria,
+                ...productos,
                 value: valor,
                 currency: "USD",
             });

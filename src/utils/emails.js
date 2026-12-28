@@ -1,5 +1,5 @@
 // Los mails de los pedidos: al dueño (pedido nuevo, pago aprobado, comprobante
-// subido) y al cliente (pedido recibido, pago confirmado). Solo arman el
+// subido) y al cliente (pedido recibido, recordatorio, pago confirmado). Solo arman el
 // contenido; los manda src/lib/email.ts.
 //
 // Van por un servicio de terceros (Resend): sin DNI ni direccion, eso se ve
@@ -11,6 +11,8 @@ import {
     ENTREGAS,
     formatearTotalPedido,
     getMedioDePago,
+    numeroDePedido,
+    venceReserva,
 } from "@/utils/pedido.js";
 
 /**
@@ -50,11 +52,6 @@ const TEXTO = "Montserrat,Arial,Helvetica,sans-serif";
 
 // El logo va adjunto al mail con este id (lo agrega enviarEmail).
 export const CID_LOGO = "logo-bybkicks";
-
-/** El numero corto que ve el cliente, el mismo de /pedido/<id>. */
-export function numeroDePedido(pedido) {
-    return pedido.id.slice(0, 8).toUpperCase();
-}
 
 /** Para el dueño: un pago de MercadoPago se aprobo. */
 export function emailPedidoPagado(pedido, origen) {
@@ -115,6 +112,39 @@ export function emailPedidoNuevo(pedido, origen) {
         filas: [
             ["Medio de pago", medio],
             ...(entrega ? [["Entrega", entrega]] : []),
+            ...(pedido.cupon ? [["Código de descuento", pedido.cupon]] : []),
+        ],
+        boton: { texto: "Ver en el admin", url: `${origen}/admin` },
+    });
+}
+
+const MOTIVOS_DE_REVISION = {
+    monto: "El monto no coincide con el total del pedido, así que no se confirmó solo.",
+    cancelado:
+        "El pedido estaba descartado, así que no se confirmó solo. Si lo vas a entregar, recuperalo en el admin y confirmá el pago.",
+    duplicado:
+        "El pedido ya estaba pagado: puede ser un pago repetido que haya que devolver.",
+};
+
+/**
+ * Para el dueño: entro plata por MercadoPago pero el pedido no se confirmo
+ * solo. `motivo` sale de evaluarPago (src/utils/mercadopago.js).
+ */
+export function emailPagoParaRevisar(pedido, pago, motivo, origen) {
+    const monto = Number(pago.transaction_amount).toLocaleString("es-AR");
+
+    return armarEmail({
+        asunto: `Pago de MercadoPago para revisar · ${pedido.cliente.nombre}`,
+        etiqueta: `Pedido #${numeroDePedido(pedido)}`,
+        titulo: "Pago para revisar",
+        parrafos: [
+            `Entró un pago de ${pedido.cliente.nombre} por MercadoPago.`,
+            MOTIVOS_DE_REVISION[motivo],
+        ],
+        pedido,
+        filas: [
+            ["Pagó", `${pago.currency_id} ${monto}`],
+            ["Pago en MercadoPago", `#${pago.id}`],
         ],
         boton: { texto: "Ver en el admin", url: `${origen}/admin` },
     });
@@ -167,6 +197,40 @@ export function emailPedidoRecibido(pedido, origen) {
     });
 }
 
+/**
+ * Para el cliente que eligio transferencia o cripto y todavia no subio el
+ * comprobante. Lo manda una sola vez /api/cron/recordatorios.
+ */
+export function emailRecordatorio(pedido, origen) {
+    const numero = numeroDePedido(pedido);
+    const hasta = venceReserva(pedido).toLocaleString("es-AR", {
+        timeZone: "America/Argentina/Buenos_Aires",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+    });
+
+    return armarEmail({
+        asunto: `Tu pedido #${numero} está esperando el pago`,
+        etiqueta: `Pedido #${numero}`,
+        titulo: "Te falta un paso",
+        parrafos: [
+            `${primerNombre(pedido)}, te guardamos el pedido hasta el ${hasta}.`,
+            "Hacé el pago con los datos de abajo y subí el comprobante desde el botón. Si ya lo hiciste, solo falta el comprobante. Y si te arrepentiste, no tenés que hacer nada.",
+        ],
+        pedido,
+        filas: [["Medio de pago", labelDelMedio(pedido)]],
+        datosDePago: DATOS_DE_PAGO[pedido.medio_pago],
+        boton: {
+            texto: "Subir comprobante",
+            url: urlDelPedido(pedido, origen),
+        },
+        whatsapp: numero,
+    });
+}
+
 /** Para el cliente: su pago se confirmo (MercadoPago o el admin). */
 export function emailPagoConfirmado(pedido, origen) {
     const numero = numeroDePedido(pedido);
@@ -182,6 +246,40 @@ export function emailPagoConfirmado(pedido, origen) {
         filas: [["Medio de pago", labelDelMedio(pedido)]],
         boton: { texto: "Ver mi pedido", url: urlDelPedido(pedido, origen) },
         whatsapp: numero,
+    });
+}
+
+/** Para el dueño: alguien uso el boton de arrepentimiento. */
+export function emailArrepentimiento(datos, codigo) {
+    return armarEmail({
+        asunto: `Arrepentimiento ${codigo} · ${datos.nombre}`,
+        etiqueta: "Botón de arrepentimiento",
+        titulo: "Quiere cancelar su compra",
+        parrafos: [
+            `${datos.nombre} usó el botón de arrepentimiento. Ya le dimos el código ${codigo}.`,
+            "Escribile para coordinar la devolución. Si le corresponde, el envío de vuelta y la devolución de la plata corren por tu cuenta.",
+        ],
+        filas: [
+            ["Compra", datos.pedido],
+            ["Teléfono", datos.telefono],
+            ["Email", datos.email],
+        ],
+    });
+}
+
+/**
+ * Para el cliente: el codigo de su arrepentimiento. Sin nada de lo que escribio
+ * en el formulario: cualquiera puede poner el mail de otro.
+ */
+export function emailArrepentimientoRecibido(codigo) {
+    return armarEmail({
+        asunto: `Recibimos tu arrepentimiento · ${codigo}`,
+        etiqueta: "Botón de arrepentimiento",
+        titulo: "Recibimos tu pedido",
+        parrafos: [
+            `Tu código es ${codigo}. Te vamos a escribir para coordinar la devolución.`,
+            "Si no fuiste vos, no tenés que hacer nada.",
+        ],
     });
 }
 
@@ -229,14 +327,16 @@ function armarEmail({
     boton,
     whatsapp,
 }) {
-    const total = formatearTotalPedido(pedido);
+    // Los de arrepentimiento no llevan pedido: van sin productos ni total.
+    const items = pedido?.items ?? [];
+    const total = pedido && formatearTotalPedido(pedido);
     const urlWa =
         whatsapp &&
         urlWhatsApp(`¡Hola B&B KICKS! Te escribo por mi pedido #${whatsapp}.`);
 
     const e = escaparHtml;
 
-    const htmlItems = pedido.items
+    const htmlItems = items
         .map(
             (item) => `<tr>
 <td style="padding:14px 0;border-bottom:1px solid ${NEGRO_10};">
@@ -305,15 +405,22 @@ ${htmlDatosDePago}
 </td></tr>
 
 <tr><td style="padding:20px 28px 0;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid ${NEGRO_10};">
+${
+    htmlItems &&
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid ${NEGRO_10};">
 ${htmlItems}
-</table>
+</table>`
+}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
 ${htmlFilas}
-<tr>
+${
+    total
+        ? `<tr>
 <td style="padding:14px 0 0;font-family:${TITULAR};font-size:24px;text-transform:uppercase;color:${NEGRO};">Total</td>
 <td align="right" style="padding:14px 0 0;font-size:18px;font-weight:bold;color:${ROJO};">${e(total)}</td>
-</tr>
+</tr>`
+        : ""
+}
 </table>
 </td></tr>
 
@@ -354,13 +461,13 @@ ${urlWa ? `<p style="margin:0;font-size:13px;line-height:1.5;color:${NEGRO_50};t
               ]
             : []),
         "",
-        ...pedido.items.map(
+        ...items.map(
             (i) =>
                 `- ${i.name}${i.talle ? ` (${talleDelItem(i)})` : ""} x${i.cantidad}`
         ),
         "",
         ...filas.map(([label, valor]) => `${label}: ${valor}`),
-        `Total: ${total}`,
+        ...(total ? [`Total: ${total}`] : []),
         ...(boton ? ["", `${boton.texto}: ${boton.url}`] : []),
         ...(urlWa ? ["", `¿Dudas? Escribinos por WhatsApp: ${urlWa}`] : []),
     ].join("\n");

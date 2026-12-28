@@ -15,14 +15,14 @@ export function resumenDePrecio(producto) {
         .map((variante) => Number(variante.precio ?? 0))
         .filter((precio) => precio > 0);
 
-    if (precios.length === 0) return `$${formatMoney(producto.precio_base)}`;
+    if (precios.length === 0) return `USD ${formatMoney(producto.precio_base)}`;
 
     const min = Math.min(...precios);
     const max = Math.max(...precios);
 
     return min === max
-        ? `$${formatMoney(min)}`
-        : `$${formatMoney(min)} - $${formatMoney(max)}`;
+        ? `USD ${formatMoney(min)}`
+        : `USD ${formatMoney(min)} - ${formatMoney(max)}`;
 }
 
 /** El precio con el que arranca un talle nuevo: el que ya tienen los demas. */

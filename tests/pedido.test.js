@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
     DATOS_INICIALES,
+    MEDIOS_A_COORDINAR,
     MEDIOS_DE_PAGO,
     armarMensajePedido,
     calcularTotales,
+    pedidoVencido,
     validarCheckout,
 } from "@/utils/pedido.js";
 import { aplicarPreciosActuales } from "@/utils/carrito.js";
@@ -19,6 +21,15 @@ const DATOS_COMPLETOS = {
     telefono: "11 5555 4444",
     email: "juan@mail.com",
     entrega: "coordinar",
+};
+
+const ENVIO = {
+    entrega: "envio",
+    direccion: "Av. Siempre Viva 742",
+    localidad: "Ituzaingó",
+    provincia: "Buenos Aires",
+    codigoPostal: "1714",
+    dni: "30111222",
 };
 
 describe("calcularTotales", () => {
@@ -90,7 +101,7 @@ describe("validarCheckout", () => {
         ).toEqual({});
     });
 
-    it("con envio pide direccion, DNI y codigo postal validos", () => {
+    it("con envio pide domicilio completo, DNI y codigo postal validos", () => {
         const errores = validarCheckout({
             ...DATOS_COMPLETOS,
             pago: "efectivo",
@@ -98,7 +109,20 @@ describe("validarCheckout", () => {
             dni: "123",
             codigoPostal: "B1714XYZ",
         });
-        expect(Object.keys(errores).sort()).toEqual(["direccion", "dni"]);
+        expect(Object.keys(errores).sort()).toEqual([
+            "direccion",
+            "dni",
+            "localidad",
+            "provincia",
+        ]);
+    });
+
+    it("la provincia tiene que ser una de la lista", () => {
+        const envio = { ...DATOS_COMPLETOS, ...ENVIO, pago: "efectivo" };
+        expect(validarCheckout(envio)).toEqual({});
+        expect(
+            Object.keys(validarCheckout({ ...envio, provincia: "Montevideo" }))
+        ).toEqual(["provincia"]);
     });
 });
 
@@ -110,7 +134,7 @@ describe("armarMensajePedido", () => {
         });
 
         expect(mensaje).toContain(
-            "*Dunk Low* (Talle: *10 US*) *x2* — $*2.500*"
+            "*Dunk Low* (Talle: *10 US*) *x2* — *USD 2.500*"
         );
         expect(mensaje).toContain("*Total: USD 2.624*");
         expect(mensaje).toContain("*Medio de pago:* Mercado Pago");
@@ -129,12 +153,64 @@ describe("armarMensajePedido", () => {
         );
     });
 
+    it("con envio lleva el domicilio completo", () => {
+        const mensaje = armarMensajePedido(ITEMS, {
+            ...DATOS_COMPLETOS,
+            ...ENVIO,
+            pago: "efectivo",
+        });
+        expect(mensaje).toContain("*Dirección:* Av. Siempre Viva 742");
+        expect(mensaje).toContain("*Localidad:* Ituzaingó, Buenos Aires");
+    });
+
+    it("lleva el numero de pedido si se llego a guardar", () => {
+        const datos = { ...DATOS_COMPLETOS, pago: "efectivo" };
+        const id = "1a2b3c4d-0000-4000-8000-000000000000";
+
+        expect(armarMensajePedido(ITEMS, datos, null, id)).toContain(
+            "*Pedido #1A2B3C4D de la tienda online:*"
+        );
+        expect(armarMensajePedido(ITEMS, datos)).toContain("*Nuevo pedido");
+    });
+
     it("con efectivo usa el precio con descuento", () => {
         const mensaje = armarMensajePedido(ITEMS, {
             ...DATOS_COMPLETOS,
             pago: "efectivo",
         });
         expect(mensaje).toContain("*Total: USD 2.099*");
+    });
+});
+
+describe("pedidoVencido", () => {
+    const ahora = new Date("2026-12-28T12:00:00Z");
+    const pedido = {
+        estado: "pendiente",
+        medio_pago: "transferencia",
+        comprobante_subido: null,
+        creado: "2026-12-27T11:00:00Z",
+    };
+
+    it("vence una transferencia sin comprobante pasadas las 24 horas", () => {
+        expect(pedidoVencido(pedido, ahora)).toBe(true);
+        expect(
+            pedidoVencido({ ...pedido, creado: "2026-12-27T13:00:00Z" }, ahora)
+        ).toBe(false);
+    });
+
+    it("no vence si ya pago, si subio el comprobante o si se coordina", () => {
+        for (const cambio of [
+            { estado: "pagado" },
+            { comprobante_subido: "2026-12-27T12:00:00Z" },
+            { medio_pago: "efectivo" },
+            { medio_pago: "mercadopago" },
+        ]) {
+            expect(pedidoVencido({ ...pedido, ...cambio }, ahora)).toBe(false);
+        }
+    });
+
+    it("los medios a coordinar son los que no se pagan en la web", () => {
+        expect(MEDIOS_A_COORDINAR).toEqual(["efectivo", "paypal", "whatsapp"]);
     });
 });
 
@@ -155,11 +231,18 @@ describe("aplicarPreciosActuales", () => {
                 },
             ])
         ).toEqual([
-            { slug: "dunk", talle: "10", price: 1100, stock: 2, cantidad: 2 },
+            {
+                slug: "dunk",
+                talle: "10",
+                price: 1100,
+                enOferta: false,
+                stock: 2,
+                cantidad: 2,
+            },
         ]);
     });
 
-    it("devuelve null si no cambio nada o el producto ya no existe", () => {
+    it("devuelve null si no cambio nada", () => {
         expect(
             aplicarPreciosActuales(carrito, [
                 {
@@ -171,10 +254,26 @@ describe("aplicarPreciosActuales", () => {
                 },
             ])
         ).toBeNull();
-        expect(
-            aplicarPreciosActuales(carrito, [
-                { slug: "dunk", talle: "10", existe: false },
-            ])
-        ).toBeNull();
+        expect(aplicarPreciosActuales(carrito, [])).toBeNull();
+    });
+
+    it("marca lo que se agoto o ya no existe, y lo desmarca si vuelve", () => {
+        const base = { slug: "dunk", talle: "10" };
+        const [agotado] = aplicarPreciosActuales(carrito, [
+            { ...base, existe: true, price: 1000, stock: 0 },
+        ]);
+        expect(agotado).toEqual({ ...carrito[0], stock: 0, agotado: true });
+
+        const borrado = { ...base, existe: false };
+        expect(aplicarPreciosActuales(carrito, [borrado])).toEqual([agotado]);
+        // Ya estaba marcado: no hay nada que guardar.
+        expect(aplicarPreciosActuales([agotado], [borrado])).toBeNull();
+
+        const [repuesto] = aplicarPreciosActuales(
+            [agotado],
+            [{ ...base, existe: true, price: 1000, stock: 5 }]
+        );
+        expect(repuesto).toEqual({ ...carrito[0], enOferta: false });
+        expect(repuesto).not.toHaveProperty("agotado");
     });
 });

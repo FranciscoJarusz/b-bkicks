@@ -28,14 +28,19 @@ export const POST: APIRoute = async ({ request, url }) => {
         return respuestaJson({ error: "Pedido inválido." }, 400);
     }
 
-    // Los de MercadoPago los confirma el webhook, contra el pago real.
+    // Los de MercadoPago los confirma el webhook, contra el pago real. La
+    // excepcion es un pago aprobado que el webhook dejo para revisar (monto
+    // distinto, o el pedido estaba descartado): ese lo decide el admin.
     const { data: pedido } = await db
         .from("pedido")
-        .select("medio_pago")
+        .select("medio_pago, mp_estado")
         .eq("id", id)
         .maybeSingle();
     if (!pedido) return respuestaJson({ error: "Pedido inválido." }, 404);
-    if (pedido.medio_pago === "mercadopago") {
+    if (
+        pedido.medio_pago === "mercadopago" &&
+        pedido.mp_estado !== "approved"
+    ) {
         return respuestaJson(
             { error: "Los pagos de MercadoPago se confirman solos." },
             409

@@ -28,8 +28,8 @@ const mismaMarca = producto
 
 const productTitle = producto?.name ?? "Producto no encontrado";
 const productDescription = producto
-    ? `Compra ${producto.name} de ${producto.marca} en B&B KICKS. Precio: USD ${precioDeLista(producto.price)}. Envios a todo el pais.`
-    : "El producto que buscas no esta disponible en este momento.";
+    ? `Comprá ${producto.name} de ${producto.marca} en B&B KICKS. Precio: USD ${precioDeLista(producto.price)}. Envíos a todo el país.`
+    : "El producto que buscás no está disponible en este momento.";
 const productImage = producto?.images?.[0];
 
 const pageUrl = new URL(
@@ -78,8 +78,7 @@ const schema = producto
                     No encontrado
                 </h1>
                 <p class="mt-4 max-w-xl text-lg text-black/65">
-                    El producto que buscas ya no esta publicado o cambio de slug
-                    en Supabase.
+                    El producto que buscás ya no está publicado.
                 </p>
                 <a
                     href="/"

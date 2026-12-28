@@ -85,7 +85,11 @@ if (!contenido) return Astro.redirect("/404");
 
             const fbq = (window as any).fbq;
             if (compra && typeof fbq === "function") {
-                fbq("track", "Purchase", JSON.parse(compra));
+                // MercadoPago vuelve con el id del pedido: con el, Meta no cuenta
+                // dos veces la misma compra.
+                fbq("track", "Purchase", JSON.parse(compra), {
+                    eventID: params.get("external_reference") ?? undefined,
+                });
             }
         } catch {
             // Sin storage o con datos rotos: no hay Purchase.

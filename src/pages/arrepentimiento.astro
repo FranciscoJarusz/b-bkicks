@@ -1,0 +1,17 @@
+---
+import PaginaLegal from "@/layouts/PaginaLegal.astro";
+import FormularioArrepentimiento from "@/components/ui/FormularioArrepentimiento.jsx";
+---
+
+<PaginaLegal
+    titulo="Botón de arrepentimiento"
+    description="Cancelá tu compra en B&B KICKS dentro de los 10 días corridos, sin explicar el motivo."
+>
+    <p>
+        Tenés 10 días corridos desde que recibiste el producto, o desde que
+        compraste, para arrepentirte. No hace falta explicar el motivo. Dejanos
+        estos datos y te damos el código del trámite en el momento.
+    </p>
+
+    <FormularioArrepentimiento client:load />
+</PaginaLegal>

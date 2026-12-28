@@ -1,34 +1,41 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { agregarAlCarrito, getCarrito } from "@/utils/carrito.js";
-import {
-    formatearTalle,
-    normalizarTalles,
-    ordenarTalles,
-} from "@/utils/talles.js";
+import { normalizarTalles, ordenarTalles } from "@/utils/talles.js";
 import {
     getTalleInicial,
+    precioDeLista,
     precioDelTalle,
     publicarTalleSeleccionado,
+    stockDelTalle as getStockDelTalle,
 } from "@/utils/precios.js";
+import { productosDelEvento } from "@/utils/meta.js";
+import SelectorTalle from "@/components/ui/SelectorTalle.jsx";
 
 export default function AgregarAlCarrito({ producto }) {
     const talles = ordenarTalles(normalizarTalles(producto.specs?.talle ?? []));
     const [talleSeleccionado, setTalleSeleccionado] = useState(() =>
         getTalleInicial(talles)
     );
+    // Quiso agregar sin elegir talle: se lo marcamos arriba de los talles.
+    const [faltaTalle, setFaltaTalle] = useState(false);
     const [cantidad, setCantidad] = useState(1);
     const [cantidadEnCarrito, setCantidadEnCarrito] = useState(0);
-    const [agregando, setAgregando] = useState(false);
     const [agregado, setAgregado] = useState(false);
+    // Lo mismo que `agregado`, pero al instante: el estado recien cambia en el
+    // proximo render y un doble click alcanzaria a agregar dos veces.
+    const bloqueado = useRef(false);
 
-    const stockDelTalle =
-        talles.find((t) => t.nombre === talleSeleccionado)?.stock ?? 0;
+    const stockDelTalle = getStockDelTalle(producto, talleSeleccionado);
     const precio = precioDelTalle(producto, talleSeleccionado);
 
     // El precio de la ficha lo muestra otro island, que se entera por aca.
     useEffect(() => {
-        publicarTalleSeleccionado(producto.slug, precio);
-    }, [producto.slug, precio]);
+        publicarTalleSeleccionado(
+            producto.slug,
+            precio,
+            Boolean(talleSeleccionado)
+        );
+    }, [producto.slug, precio, talleSeleccionado]);
 
     useEffect(() => {
         function sincronizar() {
@@ -46,10 +53,27 @@ export default function AgregarAlCarrito({ producto }) {
 
     useEffect(() => {
         setCantidad(1);
+        setAgregado(false);
+        setFaltaTalle(false);
     }, [talleSeleccionado]);
 
+    // El "¡Agregado!" se ve un rato y vuelve el boton normal.
+    useEffect(() => {
+        if (!agregado) {
+            bloqueado.current = false;
+            return;
+        }
+
+        const espera = setTimeout(() => setAgregado(false), 2000);
+        return () => clearTimeout(espera);
+    }, [agregado]);
+
     const disponible = stockDelTalle - cantidadEnCarrito;
-    const sinStock = disponible <= 0 || talles.length === 0;
+    const agotado = talles.every((t) => !(t.stock > 0));
+    // Con stock en otros talles, lo que falta es que elija uno.
+    const pideTalle = !talleSeleccionado && !agotado;
+    const sinStock = disponible <= 0;
+    const deshabilitado = sinStock && !pideTalle;
 
     function sumar() {
         setCantidad((c) => Math.min(c + 1, disponible));
@@ -59,45 +83,54 @@ export default function AgregarAlCarrito({ producto }) {
         setCantidad((c) => Math.max(c - 1, 1));
     }
 
-    async function handleAgregar() {
-        if (sinStock || agregando) return;
-        if (talles.length > 0 && !talleSeleccionado) {
+    function handleAgregar() {
+        if (pideTalle) {
+            setFaltaTalle(true);
             return;
         }
+        if (sinStock || bloqueado.current || !talleSeleccionado) return;
+        bloqueado.current = true;
 
-        setAgregando(true);
+        agregarAlCarrito(
+            {
+                slug: producto.slug,
+                name: producto.name,
+                marca: producto.marca,
+                category: producto.category,
+                image: producto.images?.[0] ?? producto.image ?? null,
+                price: precio,
+                enOferta: Boolean(producto.oferta),
+                talle: talleSeleccionado,
+                stock: stockDelTalle,
+            },
+            cantidad
+        );
 
-        setTimeout(() => {
-            agregarAlCarrito(
-                {
-                    slug: producto.slug,
-                    name: producto.name,
-                    marca: producto.marca,
-                    category: producto.category,
-                    image: producto.images?.[0] ?? producto.image ?? null,
-                    price: precio,
-                    talle: talleSeleccionado,
-                    stock: stockDelTalle,
-                },
-                cantidad
-            );
+        if (typeof window.fbq === "function") {
+            window.fbq("track", "AddToCart", {
+                content_name: producto.name,
+                content_category: producto.category,
+                ...productosDelEvento([{ slug: producto.slug, cantidad }]),
+                value: precioDeLista(precio) * cantidad,
+                currency: "USD",
+            });
+        }
 
-            if (typeof window.fbq === "function") {
-                window.fbq("track", "AddToCart", {
-                    content_name: producto.name,
-                    content_category: producto.category,
-                    contents: [{ id: producto.slug, quantity: cantidad }],
-                    value: precio * cantidad,
-                    currency: "USD",
-                });
-            }
+        // Queda menos disponible: la cantidad elegida podria pasarse.
+        setCantidad(1);
+        setAgregado(true);
+    }
 
-            setAgregado(true);
-            setTimeout(() => {
-                setAgregado(false);
-                setAgregando(false);
-            }, 2000);
-        }, 1000);
+    function textoDelBoton() {
+        // Va primero: al agregar la ultima unidad ya no queda disponible, pero
+        // lo que hay que decir es que se agrego.
+        if (agregado) return "¡Agregado!";
+        if (agotado) return "Sin stock";
+        if (pideTalle) return "Elegí un talle";
+        if (!sinStock) return "Agregar al carrito";
+        return stockDelTalle > 0
+            ? "Ya está en tu carrito"
+            : "Sin stock para este talle";
     }
 
     if (talles.length === 0) {
@@ -110,32 +143,12 @@ export default function AgregarAlCarrito({ producto }) {
 
     return (
         <>
-            {talles.length > 0 && (
-                <div className="flex flex-col gap-2 justify-center">
-                    <p className="text-xs font-semibold uppercase text-black/70">
-                        {talleSeleccionado
-                            ? `Talle: ${formatearTalle(talleSeleccionado)}`
-                            : "Talle"}
-                    </p>
-
-                    <div className="flex flex-wrap gap-2">
-                        {talles.map((t) => (
-                            <button
-                                key={t.nombre}
-                                onClick={() => setTalleSeleccionado(t.nombre)}
-                                className={`border text-sm px-3 py-1 uppercase transition-colors cursor-pointer
-                            ${
-                                talleSeleccionado === t.nombre
-                                    ? "border-primary bg-primary text-secondary"
-                                    : "border-black/10 text-black/50 hover:border-primary hover:text-primary"
-                            }`}
-                            >
-                                {formatearTalle(t.nombre)}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
+            <SelectorTalle
+                talles={talles}
+                elegido={talleSeleccionado}
+                onElegir={setTalleSeleccionado}
+                falta={faltaTalle}
+            />
 
             <>
                 <p className="text-xs font-semibold text-primary uppercase min-h-4">
@@ -198,17 +211,11 @@ export default function AgregarAlCarrito({ producto }) {
                     </div>
 
                     <button
-                        onClick={!sinStock ? handleAgregar : undefined}
-                        disabled={sinStock}
-                        className={`flex-1 max-w-sm font-semibold py-2.5 px-4 rounded-xl transition-colors text-sm ${sinStock ? "bg-black/10 text-black/50 cursor-not-allowed" : "bg-primary hover:bg-primary-accent text-secondary cursor-pointer"}`}
+                        onClick={handleAgregar}
+                        disabled={deshabilitado}
+                        className={`flex-1 max-w-sm font-semibold py-2.5 px-4 rounded-xl transition-colors text-sm ${deshabilitado && !agregado ? "bg-black/10 text-black/50 cursor-not-allowed" : "bg-primary hover:bg-primary-accent text-secondary cursor-pointer"}`}
                     >
-                        {sinStock
-                            ? "Sin stock para este talle"
-                            : agregando
-                              ? "Agregando al carrito..."
-                              : agregado
-                                ? "¡Agregado!"
-                                : "Agregar al carrito"}
+                        {textoDelBoton()}
                     </button>
                 </div>
             </>

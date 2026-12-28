@@ -5,9 +5,13 @@ import { cloudinaryUrl, cloudinaryPublicId } from "@/utils/cloudinary.js";
 import Encabezado from "@/components/admin/Encabezado.jsx";
 import ProductoNuevo from "@/components/admin/ProductoNuevo.jsx";
 import ProductoEditor from "@/components/admin/ProductoEditor.jsx";
+import FormularioOferta from "@/components/admin/FormularioOferta.jsx";
+import { normalizarTexto } from "@/utils/busqueda.js";
+import { ofertaVigente } from "@/utils/ofertas.js";
+import { actualizarProductos } from "@/components/admin/lib/datos.js";
 import { resumenDePrecio, sortSizes } from "@/components/admin/lib/formato.js";
 import { deleteFromCloudinary } from "@/components/admin/lib/imagenes.js";
-import { BOTON, TARJETA } from "@/components/admin/lib/estilos.js";
+import { BOTON, INPUT, TARJETA } from "@/components/admin/lib/estilos.js";
 
 // Mismas columnas en el encabezado y en cada fila. Por debajo de lg cada
 // producto se arma como una tarjeta.
@@ -20,10 +24,14 @@ const CONSULTA = `
     imagen_url,
     es_encargo,
     categoria,
+    archivado,
+    oferta_porcentaje,
+    oferta_hasta,
     marca (
       nombre
     ),
     producto_imagen (
+      id_imagen,
       url,
       orden
     ),
@@ -47,9 +55,32 @@ export default function ProductosAdmin({ esEncargo, token }) {
     const [expandedProductId, setExpandedProductId] = useState(null);
     const [selectedProductIds, setSelectedProductIds] = useState([]);
 
-    const productosVisibles = productos.filter(
+    const [buscado, setBuscado] = useState("");
+    const [verArchivados, setVerArchivados] = useState(false);
+    const [ofertaAbierta, setOfertaAbierta] = useState(false);
+
+    const deEstaLista = productos.filter(
         (producto) => Boolean(producto.es_encargo) === esEncargo
     );
+    const archivados = deEstaLista.filter((p) => p.archivado).length;
+    const palabras = normalizarTexto(buscado).split(/\s+/).filter(Boolean);
+    const productosVisibles = deEstaLista.filter((producto) => {
+        const texto = normalizarTexto(
+            `${producto.nombre} ${producto.marca?.nombre ?? ""}`
+        );
+        return (
+            Boolean(producto.archivado) === verArchivados &&
+            palabras.every((palabra) => texto.includes(palabra))
+        );
+    });
+    // Solo lo que se ve: algo elegido antes de buscar otra cosa no puede
+    // borrarse sin que aparezca en pantalla.
+    const seleccionados = productosVisibles.filter((producto) =>
+        selectedProductIds.includes(producto.id_producto)
+    );
+    const marcas = [
+        ...new Set(productos.map((p) => p.marca?.nombre).filter(Boolean)),
+    ].sort((a, b) => a.localeCompare(b, "es"));
 
     useEffect(() => {
         loadProductos();
@@ -91,7 +122,8 @@ export default function ProductosAdmin({ esEncargo, token }) {
         );
     }
 
-    function updateVariante(productoId, talleId, field, value) {
+    /** `cambiar` recibe el talle como esta y devuelve como queda. */
+    function updateVariante(productoId, talleId, cambiar) {
         setProductos((prev) =>
             prev.map((producto) => {
                 if (producto.id_producto !== productoId) return producto;
@@ -99,7 +131,7 @@ export default function ProductosAdmin({ esEncargo, token }) {
                     ...producto,
                     producto_talle: producto.producto_talle.map((variante) =>
                         variante.id_talle === talleId
-                            ? { ...variante, [field]: value }
+                            ? cambiar(variante)
                             : variante
                     ),
                 };
@@ -168,7 +200,7 @@ export default function ProductosAdmin({ esEncargo, token }) {
 
     async function handleDeleteProduct(producto) {
         const confirmed = window.confirm(
-            `Vas a borrar "${producto.nombre}" completo. Esta accion no se puede deshacer.`
+            `Vas a borrar "${producto.nombre}" completo. Esta accion no se puede deshacer. Si lo queres ocultar un tiempo, usa Archivar desde Editar.`
         );
         if (!confirmed) return;
 
@@ -184,16 +216,14 @@ export default function ProductosAdmin({ esEncargo, token }) {
     }
 
     async function handleDeleteSelectedProducts() {
-        const selectedProducts = productosVisibles.filter((producto) =>
-            selectedProductIds.includes(producto.id_producto)
-        );
+        const selectedProducts = seleccionados;
         if (selectedProducts.length === 0) {
             setStatus("Selecciona al menos un producto para borrar.");
             return;
         }
 
         const confirmed = window.confirm(
-            `Vas a borrar ${selectedProducts.length} producto(s). Esta accion no se puede deshacer.`
+            `Vas a borrar ${selectedProducts.length} producto(s). Esta accion no se puede deshacer. Si los queres ocultar un tiempo, usa Archivar.`
         );
         if (!confirmed) return;
 
@@ -228,6 +258,25 @@ export default function ProductosAdmin({ esEncargo, token }) {
         await loadProductos();
     }
 
+    /** El mismo cambio (oferta, archivar) en todos los seleccionados. */
+    async function cambiarSeleccionados(cambios, mensaje) {
+        const ids = seleccionados.map((producto) => producto.id_producto);
+        setPendingKey("cambiar-seleccionados");
+        try {
+            await actualizarProductos(ids, cambios);
+            setStatus(mensaje);
+            setSelectedProductIds([]);
+            setOfertaAbierta(false);
+        } catch (error) {
+            console.error("Error al cambiar varios productos:", error);
+            setStatus(
+                `No pudimos cambiar todos los productos. ${error?.message ?? ""}`.trim()
+            );
+        }
+        await loadProductos();
+        setPendingKey("");
+    }
+
     function toggleProductSelection(productId) {
         setSelectedProductIds((prev) =>
             prev.includes(productId)
@@ -237,8 +286,8 @@ export default function ProductosAdmin({ esEncargo, token }) {
     }
 
     function toggleSelectAllProducts() {
-        setSelectedProductIds((prev) =>
-            prev.length === productosVisibles.length
+        setSelectedProductIds(
+            todosSeleccionados
                 ? []
                 : productosVisibles.map((producto) => producto.id_producto)
         );
@@ -251,7 +300,7 @@ export default function ProductosAdmin({ esEncargo, token }) {
 
     const todosSeleccionados =
         productosVisibles.length > 0 &&
-        selectedProductIds.length === productosVisibles.length;
+        seleccionados.length === productosVisibles.length;
 
     return (
         <div className="flex flex-col gap-6">
@@ -292,6 +341,36 @@ export default function ProductosAdmin({ esEncargo, token }) {
                 onCreado={alCrear}
             />
 
+            {/* Las que ya existen, para no cargar "nike" y "Nike". */}
+            <datalist id="marcas-existentes">
+                {marcas.map((marca) => (
+                    <option key={marca} value={marca} />
+                ))}
+            </datalist>
+
+            <div className="flex flex-col gap-3 sm:flex-row">
+                <input
+                    type="search"
+                    value={buscado}
+                    onChange={(event) => setBuscado(event.target.value)}
+                    className={INPUT}
+                    placeholder="Buscar por nombre o marca"
+                    aria-label="Buscar productos"
+                />
+                {(archivados > 0 || verArchivados) && (
+                    <button
+                        type="button"
+                        aria-pressed={verArchivados}
+                        onClick={() => setVerArchivados((prev) => !prev)}
+                        className={`${BOTON.contorno} shrink-0`}
+                    >
+                        {verArchivados
+                            ? "Ver los publicados"
+                            : `Ver archivados (${archivados})`}
+                    </button>
+                )}
+            </div>
+
             <div className={`${TARJETA} overflow-hidden`}>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/10 px-4 py-3 lg:px-5">
                     <label className="flex cursor-pointer items-center gap-3 text-sm font-medium text-black">
@@ -302,25 +381,82 @@ export default function ProductosAdmin({ esEncargo, token }) {
                             className="h-4 w-4 cursor-pointer accent-primary"
                         />
                         <span>
-                            {selectedProductIds.length > 0
-                                ? `${selectedProductIds.length} seleccionado(s)`
+                            {seleccionados.length > 0
+                                ? `${seleccionados.length} seleccionado(s)`
                                 : `${productosVisibles.length} producto(s)`}
                         </span>
                     </label>
 
-                    {selectedProductIds.length > 0 && (
-                        <button
-                            type="button"
-                            disabled={pendingKey === "delete-selected-products"}
-                            onClick={handleDeleteSelectedProducts}
-                            className={BOTON.peligro}
-                        >
-                            {pendingKey === "delete-selected-products"
-                                ? "Borrando..."
-                                : "Borrar seleccionados"}
-                        </button>
+                    {seleccionados.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                aria-expanded={ofertaAbierta}
+                                onClick={() =>
+                                    setOfertaAbierta((prev) => !prev)
+                                }
+                                className={BOTON.contorno}
+                            >
+                                Oferta
+                            </button>
+                            <button
+                                type="button"
+                                disabled={
+                                    pendingKey === "cambiar-seleccionados"
+                                }
+                                onClick={() =>
+                                    cambiarSeleccionados(
+                                        { archivado: !verArchivados },
+                                        verArchivados
+                                            ? "Productos publicados de nuevo."
+                                            : "Productos archivados: no se ven en la tienda."
+                                    )
+                                }
+                                className={BOTON.contorno}
+                            >
+                                {verArchivados
+                                    ? "Volver a mostrar"
+                                    : "Archivar"}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={
+                                    pendingKey === "delete-selected-products"
+                                }
+                                onClick={handleDeleteSelectedProducts}
+                                className={BOTON.peligro}
+                            >
+                                {pendingKey === "delete-selected-products"
+                                    ? "Borrando..."
+                                    : "Borrar"}
+                            </button>
+                        </div>
                     )}
                 </div>
+
+                {ofertaAbierta && seleccionados.length > 0 && (
+                    <div className="border-b border-black/10 bg-black/2 px-4 py-4 lg:px-5">
+                        <div className="max-w-md">
+                            <FormularioOferta
+                                puedeSacar={seleccionados.some(
+                                    (p) => p.oferta_porcentaje
+                                )}
+                                guardando={
+                                    pendingKey === "cambiar-seleccionados"
+                                }
+                                avisar={setStatus}
+                                onGuardar={(cambios) =>
+                                    cambiarSeleccionados(
+                                        cambios,
+                                        cambios.oferta_porcentaje
+                                            ? `${seleccionados.length} producto(s) con ${cambios.oferta_porcentaje}% de descuento.`
+                                            : "Ofertas sacadas."
+                                    )
+                                }
+                            />
+                        </div>
+                    </div>
+                )}
 
                 <div
                     className={`hidden items-center gap-4 bg-primary px-5 py-3 text-xs font-semibold uppercase text-secondary lg:grid ${COLUMNAS}`}
@@ -335,9 +471,11 @@ export default function ProductosAdmin({ esEncargo, token }) {
 
                 {!cargando && productosVisibles.length === 0 && (
                     <p className="px-5 py-6 text-sm text-black/50">
-                        {esEncargo
-                            ? "No hay productos para encargar cargados todavia."
-                            : "No hay productos del catalogo cargados todavia."}
+                        {buscado || verArchivados
+                            ? "No hay productos que coincidan."
+                            : esEncargo
+                              ? "No hay productos para encargar cargados todavia."
+                              : "No hay productos del catalogo cargados todavia."}
                     </p>
                 )}
 
@@ -366,20 +504,18 @@ export default function ProductosAdmin({ esEncargo, token }) {
                         }
                         onBorrar={() => handleDeleteProduct(producto)}
                     >
-                        {(imagenes) => (
+                        {() => (
                             <ProductoEditor
                                 producto={producto}
-                                imagenes={imagenes}
                                 esEncargo={esEncargo}
                                 token={token}
                                 avisar={setStatus}
                                 recargar={loadProductos}
-                                onCambiarVariante={(talleId, field, value) =>
+                                onCambiarVariante={(talleId, cambiar) =>
                                     updateVariante(
                                         producto.id_producto,
                                         talleId,
-                                        field,
-                                        value
+                                        cambiar
                                     )
                                 }
                                 onCambiarProducto={(cambios) =>
@@ -469,6 +605,11 @@ function FilaProducto({
                         </h3>
                         <p className="text-sm font-semibold text-primary">
                             {resumenDePrecio(producto)}
+                            {ofertaVigente(producto) > 0 && (
+                                <span className="ml-2 bg-primary px-1.5 py-0.5 text-xs font-bold text-secondary">
+                                    -{producto.oferta_porcentaje}%
+                                </span>
+                            )}
                         </p>
                     </div>
                 </div>
@@ -489,7 +630,11 @@ function FilaProducto({
                     </div>
 
                     <div>
-                        {esEncargo ? (
+                        {producto.archivado ? (
+                            <Chip clase="bg-black/10 text-black/60">
+                                Archivado
+                            </Chip>
+                        ) : esEncargo ? (
                             <Chip clase="bg-blue-50 text-blue-700">
                                 A pedido
                             </Chip>
@@ -539,7 +684,7 @@ function FilaProducto({
                 </div>
             </div>
 
-            {abierto && children(imagenes)}
+            {abierto && children()}
         </div>
     );
 }

@@ -1,46 +1,38 @@
 import { useState, useRef, useEffect, useId } from "react";
 import { cloudinaryUrl } from "@/utils/cloudinary.js";
 import { buscarProductos } from "@/utils/busqueda.js";
+import { getDatosBuscador } from "@/utils/buscador.js";
+import { formatearUsd, precioDeLista } from "@/utils/precios.js";
 
-/** @param {{ productos: object[] }} props */
-export default function BuscadorHeader({ productos = [] }) {
+const MAXIMO = 6;
+// Lugares que se guardan para los encargos aunque el catalogo llene la lista.
+const MINIMO_ENCARGOS = 2;
+
+/** Primero lo que hay en stock y despues lo que se puede encargar. */
+function getSugerencias({ catalogo, encargos }, busqueda) {
+    if (!busqueda.trim()) return [];
+
+    const enStock = buscarProductos(catalogo, busqueda);
+    const paraEncargar = buscarProductos(encargos, busqueda);
+    const lugares = Math.min(
+        paraEncargar.length,
+        Math.max(MINIMO_ENCARGOS, MAXIMO - enStock.length)
+    );
+
+    return [
+        ...enStock.slice(0, MAXIMO - lugares),
+        ...paraEncargar
+            .slice(0, lugares)
+            .map((producto) => ({ ...producto, esEncargo: true })),
+    ];
+}
+
+export default function BuscadorHeader() {
     const inputId = useId();
+    const [datos, setDatos] = useState({ catalogo: [], encargos: [] });
     const [busqueda, setBusqueda] = useState("");
     const [abierto, setAbierto] = useState(false);
     const ref = useRef(null);
-
-    function normalizeText(value) {
-        return String(value ?? "")
-            .toLowerCase()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .trim();
-    }
-
-    function getDedupKey(producto) {
-        return [
-            normalizeText(producto.slug),
-            normalizeText(producto.name),
-            normalizeText(producto.marca),
-            Number(producto.price ?? 0),
-            normalizeText(producto.image),
-        ].join("::");
-    }
-
-    function getRenderKey(producto) {
-        return String(producto.id ?? getDedupKey(producto));
-    }
-
-    function dedupeProducts(lista) {
-        const seen = new Set();
-
-        return lista.filter((producto) => {
-            const key = getDedupKey(producto);
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-        });
-    }
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
@@ -48,16 +40,16 @@ export default function BuscadorHeader({ productos = [] }) {
         if (q) setBusqueda(q);
     }, []);
 
-    const sugerencias =
-        busqueda.trim().length < 1
-            ? []
-            : buscarProductos(dedupeProducts(productos), busqueda).slice(0, 6);
+    const sugerencias = getSugerencias(datos, busqueda);
+
+    function cargarDatos() {
+        getDatosBuscador().then(setDatos);
+    }
 
     function handleInput(e) {
-        const valor = e.target.value;
-        setBusqueda(valor);
+        cargarDatos();
+        setBusqueda(e.target.value);
         setAbierto(true);
-        window.dispatchEvent(new CustomEvent("buscar", { detail: valor }));
     }
 
     function buscar() {
@@ -65,13 +57,13 @@ export default function BuscadorHeader({ productos = [] }) {
     }
 
     function seleccionar(producto) {
-        window.location.href = `/productos/${producto.slug}`;
+        const base = producto.esEncargo ? "/encargos" : "/productos";
+        window.location.href = `${base}/${producto.slug}`;
     }
 
     function limpiar() {
         setBusqueda("");
         setAbierto(false);
-        window.dispatchEvent(new CustomEvent("buscar", { detail: "" }));
     }
 
     useEffect(() => {
@@ -109,7 +101,10 @@ export default function BuscadorHeader({ productos = [] }) {
                     name="busqueda"
                     value={busqueda}
                     onInput={handleInput}
-                    onFocus={() => busqueda && setAbierto(true)}
+                    onFocus={() => {
+                        cargarDatos();
+                        if (busqueda) setAbierto(true);
+                    }}
                     onKeyDown={(e) => e.key === "Enter" && buscar()}
                     className="bg-transparent text-secondary placeholder-secondary/40 text-sm focus:outline-none w-full"
                 />
@@ -139,7 +134,7 @@ export default function BuscadorHeader({ productos = [] }) {
             {abierto && sugerencias.length > 0 && (
                 <ul className="absolute top-full mt-2 left-0 w-full bg-secondary rounded-xl shadow-2xl overflow-hidden z-50">
                     {sugerencias.map((p) => (
-                        <li key={getRenderKey(p)}>
+                        <li key={p.id}>
                             <button
                                 onClick={() => seleccionar(p)}
                                 className="flex items-center gap-3 w-full px-3 py-2.5 hover:bg-black/30 transition-all duration-300 cursor-pointer text-left"
@@ -158,14 +153,21 @@ export default function BuscadorHeader({ productos = [] }) {
                                     <p className="text-sm font-bold text-black truncate">
                                         {p.name}
                                     </p>
-                                    <p className="text-xs font-semibold text-black/50 uppercase">
+                                    <p className="truncate text-xs font-semibold text-black/50 uppercase">
                                         {[p.category, p.marca]
                                             .filter(Boolean)
                                             .join(" ")}
                                     </p>
                                 </div>
-                                <span className="ml-auto text-sm font-bold text-primary shrink-0">
-                                    ${p.price.toLocaleString("es-AR")}
+                                <span className="ml-auto flex shrink-0 flex-col items-end">
+                                    <span className="text-sm font-bold text-primary">
+                                        {formatearUsd(precioDeLista(p.price))}
+                                    </span>
+                                    {p.esEncargo && (
+                                        <span className="text-[10px] font-semibold uppercase text-black/50">
+                                            Por encargo
+                                        </span>
+                                    )}
                                 </span>
                             </button>
                         </li>

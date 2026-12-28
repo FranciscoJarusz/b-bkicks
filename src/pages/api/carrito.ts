@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { respuestaJson } from "@/lib/http";
 import { getProductosAgrupados } from "@/utils/productos.js";
-import { precioDelTalle } from "@/utils/precios.js";
+import { precioDelTalle, stockDelTalle } from "@/utils/precios.js";
 
 type ItemPedido = { slug: string; talle: string | null };
 
@@ -29,18 +29,17 @@ export const POST: APIRoute = async ({ request }) => {
 
     const items = pedidos.map(({ slug, talle }) => {
         const producto = porSlug.get(slug);
-        if (!producto) return { slug, talle, existe: false };
-
-        const datosTalle = producto.specs.talle.find(
-            (t: { nombre: string }) => t.nombre === talle
-        );
+        // Un talle que se borro del producto tampoco se puede comprar.
+        const stock = stockDelTalle(producto, talle);
+        if (!producto || stock <= 0) return { slug, talle, existe: false };
 
         return {
             slug,
             talle,
             existe: true,
             price: precioDelTalle(producto, talle),
-            stock: datosTalle ? datosTalle.stock : producto.stock,
+            enOferta: Boolean(producto.oferta),
+            stock,
         };
     });
 

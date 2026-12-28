@@ -1,5 +1,6 @@
 import { cloudinaryUrl } from "@/utils/cloudinary.js";
 import { WHATSAPP_NUMERO, urlWhatsApp } from "@/config.js";
+import { diaDe } from "@/utils/ofertas.js";
 import { precioDeLista } from "@/utils/precios.js";
 
 const SITE_NAME = "B&B KICKS";
@@ -27,6 +28,10 @@ export function buildProductSchema(producto, { pageUrl, esEncargo = false }) {
         availability: disponibilidad,
         itemCondition: "https://schema.org/NewCondition",
         seller: { "@type": "Organization", name: SITE_NAME },
+        // Con fecha de fin, Google deja de mostrar el precio rebajado a tiempo.
+        ...(producto.ofertaHasta && {
+            priceValidUntil: diaDe(producto.ofertaHasta),
+        }),
     };
 
     const schema = {
@@ -90,7 +95,7 @@ export function buildOrganizationSchema(siteUrl) {
         logo: `${origin}/Logotipo.svg`,
         image: `${origin}/hero.webp`,
         description:
-            "Tienda de sneakers y streetwear original en Buenos Aires. Envios a toda Argentina.",
+            "Tienda de sneakers y streetwear original en Buenos Aires. Envíos a toda Argentina.",
         telephone: `+${WHATSAPP_NUMERO}`,
         foundingDate: "2024",
         areaServed: { "@type": "Country", name: "Argentina" },

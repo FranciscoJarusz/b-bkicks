@@ -6,19 +6,7 @@ import { getProductosAgrupados } from "@/utils/productos.js";
 
 const productos = await getProductosAgrupados();
 
-// El buscador se monta dos veces (mobile y desktop) y cada isla viaja con sus
-// props en el HTML: le pasamos solo lo que muestra, no el catalogo entero.
-const productosBuscador = productos.map(
-    ({ id, slug, name, marca, category, image, price }) => ({
-        id,
-        slug,
-        name,
-        marca,
-        category,
-        image,
-        price,
-    })
-);
+const hayOfertas = productos.some((p) => p.oferta && p.stock > 0);
 
 const marcas = [
     ...new Set(productos.map((producto) => producto.marca).filter(Boolean)),
@@ -81,10 +69,7 @@ const marcas = [
                         </div>
 
                         <div class="mt-5">
-                            <BuscadorHeader
-                                productos={productosBuscador}
-                                client:load
-                            />
+                            <BuscadorHeader client:load />
                         </div>
 
                         <div class="mt-6 flex flex-col overflow-y-auto pb-6">
@@ -135,10 +120,7 @@ const marcas = [
 
                 <div class="flex items-center gap-4">
                     <div class="w-[20rem] lg:w-[24rem]">
-                        <BuscadorHeader
-                            productos={productosBuscador}
-                            client:load
-                        />
+                        <BuscadorHeader client:load />
                     </div>
                     <Carrito client:load />
                 </div>
@@ -147,12 +129,19 @@ const marcas = [
     </div>
 
     <nav
-        class="bg-primary flex items-center justify-center gap-6 py-3 md:gap-10"
+        class:list={[
+            "bg-primary flex items-center justify-center py-3 md:gap-10",
+            // Con cinco links no entran en el celular con la separacion comun.
+            hayOfertas ? "gap-3" : "gap-6",
+        ]}
     >
         {
             [
                 { label: "Inicio", href: "/" },
                 { label: "Productos", href: "/busqueda" },
+                ...(hayOfertas
+                    ? [{ label: "Ofertas", href: "/busqueda?ofertas" }]
+                    : []),
                 { label: "Encargos", href: "/encargos" },
                 { label: "Vistos", href: "/vistos" },
             ].map(({ label, href }) => (

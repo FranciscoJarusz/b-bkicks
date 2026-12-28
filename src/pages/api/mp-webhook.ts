@@ -2,7 +2,12 @@ import type { APIRoute } from "astro";
 import { obtenerPago } from "@/lib/mercadopago";
 import { supabaseServidor } from "@/lib/supabase-servidor";
 import { EMAIL_DUEÑO, enviarEmails } from "@/lib/email";
-import { emailPagoConfirmado, emailPedidoPagado } from "@/utils/emails.js";
+import {
+    emailPagoConfirmado,
+    emailPagoParaRevisar,
+    emailPedidoPagado,
+} from "@/utils/emails.js";
+import { evaluarPago } from "@/utils/mercadopago.js";
 
 const ID_NUMERICO = /^\d+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,23 +46,45 @@ export const POST: APIRoute = async ({ request, url }) => {
 
         const { data: pedido } = await db
             .from("pedido")
-            .select("total_ars")
+            .select(
+                "id, estado, medio_pago, cliente, items, total_usd, total_ars, mp_payment_id, mp_estado"
+            )
             .eq("id", referencia)
             .maybeSingle();
         if (!pedido) return ok();
 
-        const { error } = await db
-            .from("pedido")
-            .update({ mp_payment_id: String(pago.id), mp_estado: pago.status })
-            .eq("id", referencia);
-        if (error) throw error;
+        const { accion, motivo } = evaluarPago(pedido, pago);
 
-        // Aprobado, en pesos y por el monto que armamos. Un pago por menos no
-        // cierra el pedido: queda pendiente para revisarlo a mano.
-        const montoCorrecto =
-            pago.currency_id === "ARS" &&
-            Number(pago.transaction_amount) >= Number(pedido.total_ars);
-        if (pago.status !== "approved" || !montoCorrecto) return ok();
+        // Un pedido puede tener varios intentos de pago. El aprobado no se
+        // pisa con otro (un rechazo que llega tarde, un pago duplicado): es el
+        // que hay que buscar en MercadoPago. Sus propios cambios, como una
+        // devolucion, si se anotan.
+        const guardaOtroAprobado =
+            pedido.mp_estado === "approved" &&
+            pedido.mp_payment_id !== String(pago.id);
+        if (accion === "confirmar" || !guardaOtroAprobado) {
+            const { error } = await db
+                .from("pedido")
+                .update({
+                    mp_payment_id: String(pago.id),
+                    mp_estado: pago.status,
+                })
+                .eq("id", referencia);
+            if (error) throw error;
+        }
+
+        if (accion === "revisar") {
+            await enviarEmails([
+                {
+                    para: EMAIL_DUEÑO,
+                    ...emailPagoParaRevisar(pedido, pago, motivo, url.origin),
+                    responderA: pedido.cliente.email,
+                    clave: `revisar-${pago.id}`,
+                },
+            ]);
+            return ok();
+        }
+        if (accion !== "confirmar") return ok();
 
         // Marca pagado y descuenta stock en una sola transaccion, y solo desde
         // "pendiente": si MercadoPago repite el aviso (lo hace), el segundo no
@@ -68,23 +95,25 @@ export const POST: APIRoute = async ({ request, url }) => {
         );
         if (errorPagado) throw errorPagado;
 
+        // El pedido cambio desde que lo leimos (otro aviso a la vez, o lo
+        // descartaron justo): que MercadoPago reintente y se evalua de nuevo.
         const pagado = pagados?.[0];
-        if (pagado) {
-            await enviarEmails([
-                {
-                    para: EMAIL_DUEÑO,
-                    ...emailPedidoPagado(pagado, url.origin),
-                    responderA: pagado.cliente.email,
-                    clave: `pagado-dueño-${pagado.id}`,
-                },
-                {
-                    para: pagado.cliente.email,
-                    ...emailPagoConfirmado(pagado, url.origin),
-                    responderA: EMAIL_DUEÑO,
-                    clave: `pagado-cliente-${pagado.id}`,
-                },
-            ]);
-        }
+        if (!pagado) return new Response(null, { status: 500 });
+
+        await enviarEmails([
+            {
+                para: EMAIL_DUEÑO,
+                ...emailPedidoPagado(pagado, url.origin),
+                responderA: pagado.cliente.email,
+                clave: `pagado-dueño-${pagado.id}`,
+            },
+            {
+                para: pagado.cliente.email,
+                ...emailPagoConfirmado(pagado, url.origin),
+                responderA: EMAIL_DUEÑO,
+                clave: `pagado-cliente-${pagado.id}`,
+            },
+        ]);
 
         return ok();
     } catch (error) {

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+    formatearUsd,
     getTalleInicial,
     precioDeLista,
     precioDelTalle,
+    stockDelTalle,
 } from "@/utils/precios.js";
 
 // productos.js crea el cliente de Supabase al importarse.
@@ -45,18 +47,38 @@ describe("precioDelTalle", () => {
 });
 
 describe("getTalleInicial", () => {
-    it("elige el primer talle con stock", () => {
+    it("con varios talles no elige por el comprador", () => {
         expect(
             getTalleInicial([
                 { nombre: "S", stock: 0 },
                 { nombre: "M", stock: 2 },
             ])
-        ).toBe("M");
+        ).toBeNull();
+        expect(getTalleInicial([])).toBeNull();
     });
 
-    it("sin stock en ninguno, el primero; sin talles, null", () => {
-        expect(getTalleInicial([{ nombre: "S", stock: 0 }])).toBe("S");
-        expect(getTalleInicial([])).toBeNull();
+    it("con uno solo viene elegido", () => {
+        expect(getTalleInicial([{ nombre: "O/S", stock: 1 }])).toBe("O/S");
+    });
+});
+
+describe("stockDelTalle", () => {
+    const producto = {
+        stock: 3,
+        specs: { talle: [{ nombre: "M", stock: 3 }] },
+    };
+
+    it("un talle que ya no esta en el producto no tiene stock", () => {
+        expect(stockDelTalle(producto, "M")).toBe(3);
+        expect(stockDelTalle(producto, "L")).toBe(0);
+        expect(stockDelTalle(producto, null)).toBe(0);
+        expect(stockDelTalle({ stock: 0, specs: { talle: [] } }, null)).toBe(0);
+    });
+});
+
+describe("formatearUsd", () => {
+    it("usa la sigla y no el signo pesos", () => {
+        expect(formatearUsd(1250)).toBe("USD 1.250");
     });
 });
 

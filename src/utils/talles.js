@@ -12,6 +12,16 @@ export function normalizarNombreTalle(nombre) {
         .replace(/[̀-ͯ]/g, "");
 }
 
+// Todas las formas en que se cargo un producto de un solo talle.
+const TALLE_UNICO =
+    /UNIC[AO]|UNIVERSAL|TODOS LOS TALLES|ONE SIZE|^O\/?S$|^T\/?U$/;
+
+// Las gorras a medida: "7 3/8".
+const TALLE_GORRA = /^[678]\s+\d\/\d$/;
+
+// "M", "XXL", "3XL", y los dobles: "M/L", "L-XXL".
+const TALLE_LETRA = /^(\d?X*[SL]|M)(\s*[/-]\s*(\d?X*[SL]|M))*$/;
+
 /** El primer numero del talle: "8.5 US" -> 8.5, "8/8.5 US" -> 8. */
 function getNumeroTalle(nombre) {
     const match = normalizarNombreTalle(nombre).match(/\d+(?:[.,]\d+)?/);
@@ -32,13 +42,13 @@ export const GRUPOS_TALLES = [
 export function getGrupoTalle(nombre) {
     const talle = normalizarNombreTalle(nombre);
 
-    if (/UNIC[AO]|UNIVERSAL|TODOS LOS TALLES|ONE SIZE/.test(talle)) {
+    if (TALLE_UNICO.test(talle) || TALLE_GORRA.test(talle)) {
         return "accesorios";
     }
 
     if (/\bUS\b|\bEU\b|\bUK\b|\bAR\b/.test(talle)) return "zapatillas";
 
-    if (ORDEN_TALLES.includes(talle.replace(/^FIT\s+/, ""))) return "ropa";
+    if (TALLE_LETRA.test(talle.replace(/^FIT\s+/, ""))) return "ropa";
 
     const numero = getNumeroTalle(talle);
     if (numero != null) return numero > 20 ? "ropa" : "zapatillas";
@@ -47,11 +57,14 @@ export function getGrupoTalle(nombre) {
 }
 
 /**
- * Los talles de calzado se cargan tanto "10" como "10 US". Mostramos siempre la
- * version con US para que sean una sola opcion en los filtros.
+ * Los talles de calzado se cargan tanto "10" como "10 US", y los de talle unico
+ * de cinco maneras. Mostramos siempre la misma para que sean una sola opcion en
+ * los filtros.
  */
 export function formatearTalle(nombre) {
     const talle = normalizarNombreTalle(nombre);
+
+    if (TALLE_UNICO.test(talle)) return "TALLE ÚNICO";
 
     if (getGrupoTalle(talle) !== "zapatillas") return talle;
     if (/\bUS\b|\bEU\b|\bUK\b|\bAR\b/.test(talle)) return talle;

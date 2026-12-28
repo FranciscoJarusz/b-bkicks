@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { flushSync } from "react-dom";
 import {
     getCarrito,
     agregarAlCarrito,
@@ -12,6 +13,8 @@ import {
 } from "@/utils/carrito.js";
 import { formatearTalle } from "@/utils/talles.js";
 import { cloudinaryUrl } from "@/utils/cloudinary.js";
+import { formatearUsd } from "@/utils/precios.js";
+import { aplicarCupon } from "@/utils/ofertas.js";
 import { DATOS_DE_PAGO, META_PIXEL_ID, urlWhatsApp } from "@/config.js";
 import {
     DATOS_INICIALES,
@@ -21,12 +24,17 @@ import {
     calcularTotales,
     validarCheckout,
 } from "@/utils/pedido.js";
+import { abrirPestaña, conLimite, irAWhatsApp } from "@/utils/whatsapp.js";
 import CheckoutFormulario from "@/components/ui/CheckoutFormulario.jsx";
 import {
     CLAVE_COMPRA_PENDIENTE,
     datosCoincidenciaAvanzada,
     guardarCoincidenciaAvanzada,
+    productosDelEvento,
 } from "@/utils/meta.js";
+
+// Cuanto esperamos al servidor antes de seguir por WhatsApp igual.
+const ESPERA_WHATSAPP = 10 * 1000;
 
 export default function Carrito() {
     const [abierto, setAbierto] = useState(false);
@@ -37,7 +45,10 @@ export default function Carrito() {
     const [errores, setErrores] = useState({});
     // Pesos por dolar; null mientras carga o si la API no responde.
     const [cotizacion, setCotizacion] = useState(null);
-    // Mientras se arma el pago de MercadoPago, y el error si falla.
+    // El codigo de descuento ya validado por el servidor, y su error.
+    const [cupon, setCupon] = useState(null);
+    const [errorCupon, setErrorCupon] = useState("");
+    // Mientras se guarda el pedido, y el error si falla.
     const [enviando, setEnviando] = useState(false);
     const [errorEnvio, setErrorEnvio] = useState("");
 
@@ -158,8 +169,14 @@ export default function Carrito() {
         };
     }, [enCheckout]);
 
-    const { total, totalLista, totalAPagar } = calcularTotales(
-        items,
+    // Lo agotado se ve en la lista, pero no se cobra ni se puede pedir.
+    const disponibles = items.filter((i) => !i.agotado);
+    const hayAgotados = disponibles.length < items.length;
+    const { total, totalLista } = calcularTotales(disponibles, "");
+    // El codigo se pone en el checkout: el carrito muestra el total sin el.
+    const itemsAPagar = aplicarCupon(disponibles, cupon);
+    const { totalAPagar } = calcularTotales(
+        itemsAPagar,
         datos.pago,
         cotizacion
     );
@@ -171,36 +188,94 @@ export default function Carrito() {
     }
 
     function iniciarCompra() {
+        if (hayAgotados) return;
+        setErrorEnvio("");
+
         if (typeof window.fbq === "function") {
             window.fbq("track", "InitiateCheckout", {
-                contents: items.map((i) => ({
-                    id: i.slug,
-                    quantity: i.cantidad,
-                })),
-                num_items: cantidad,
-                value: total,
+                ...productosDelEvento(items),
+                value: totalLista,
                 currency: "USD",
             });
         }
 
         setVista("checkout");
+        // Quedo un codigo en el borrador: puede haber vencido desde entonces.
+        if (datos.cupon && !cupon) validarCupon(datos.cupon);
     }
 
-    function validar() {
+    async function validarCupon(codigo) {
+        setErrorCupon("");
+        try {
+            const res = await fetch("/api/cupon", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ codigo }),
+            });
+            const cuerpo = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(cuerpo?.error);
+
+            setCupon(cuerpo);
+            actualizarDato("cupon", cuerpo.codigo);
+        } catch (error) {
+            setCupon(null);
+            actualizarDato("cupon", "");
+            setErrorCupon(
+                error?.message ||
+                    "No pudimos revisar el código. Probá de nuevo."
+            );
+        }
+    }
+
+    function sacarCupon() {
+        setCupon(null);
+        setErrorCupon("");
+        actualizarDato("cupon", "");
+    }
+
+    function validar(formulario) {
         const nuevos = validarCheckout(datos, cotizacion);
-        setErrores(nuevos);
+        // flushSync: los errores tienen que estar en pantalla para poder
+        // llevar al cliente hasta el primero, que puede haber quedado arriba.
+        flushSync(() => setErrores(nuevos));
+
+        const primero = formulario.querySelector("[data-con-error]");
+        primero?.scrollIntoView({ block: "center", behavior: "smooth" });
+        primero?.focus({ preventScroll: true });
+
         return Object.keys(nuevos).length === 0;
     }
 
-    function cuerpoDelPedido() {
-        return JSON.stringify({
-            items: items.map(({ slug, talle, cantidad }) => ({
-                slug,
-                talle,
-                cantidad,
-            })),
-            datos,
+    function guardarPedido() {
+        // keepalive: el envio termina aunque la pagina se cierre o navegue.
+        return fetch("/api/checkout", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                items: items.map(({ slug, talle, cantidad }) => ({
+                    slug,
+                    talle,
+                    cantidad,
+                })),
+                datos,
+                cupon: cupon?.codigo,
+                total: totalAPagar,
+            }),
+            keepalive: true,
         });
+    }
+
+    /** El servidor no tomo el pedido: se muestra por que y se puede corregir. */
+    async function mostrarRechazo(status, mensaje) {
+        // 409: algo se agoto o cambio de precio mientras compraba. Ponemos al dia el
+        // carrito y volvemos a el, que es donde se resuelve.
+        if (status === 409) {
+            await actualizarPreciosCarrito(true);
+            setVista("carrito");
+        }
+        if (status === 422) sacarCupon();
+        setErrorEnvio(mensaje || "No pudimos tomar el pedido. Probá de nuevo.");
+        setEnviando(false);
     }
 
     /**
@@ -213,15 +288,12 @@ export default function Carrito() {
         setErrorEnvio("");
 
         try {
-            const res = await fetch("/api/checkout", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: cuerpoDelPedido(),
-            });
+            const res = await guardarPedido();
             const cuerpo = await res.json().catch(() => null);
 
             if (!res.ok || !cuerpo?.url) {
-                throw new Error(cuerpo?.error);
+                await mostrarRechazo(res.status, cuerpo?.error);
+                return;
             }
 
             if (datos.pago !== "mercadopago") {
@@ -239,11 +311,7 @@ export default function Carrito() {
                 sessionStorage.setItem(
                     CLAVE_COMPRA_PENDIENTE,
                     JSON.stringify({
-                        contents: items.map((i) => ({
-                            id: i.slug,
-                            quantity: i.cantidad,
-                        })),
-                        num_items: cantidad,
+                        ...productosDelEvento(items),
                         value: totalAPagar,
                         currency: "USD",
                     })
@@ -255,17 +323,51 @@ export default function Carrito() {
             // Se va a MercadoPago con el carrito intacto: se vacia recien
             // cuando vuelve con el pago aprobado (/pago/exito).
             window.location.href = cuerpo.url;
-        } catch (error) {
-            setErrorEnvio(
-                error?.message || "No pudimos tomar el pedido. Probá de nuevo."
-            );
-            setEnviando(false);
+        } catch {
+            await mostrarRechazo(0);
+        }
+    }
+
+    /**
+     * Efectivo, PayPal y "coordinar": se guarda el pedido y la charla sigue por
+     * WhatsApp. Si el servidor lo rechaza (falta stock, un dato mal) se corrige
+     * aca; si no responde, se sigue igual: el mensaje lleva todo el pedido.
+     */
+    async function enviarPorWhatsApp() {
+        const pestaña = abrirPestaña();
+
+        setEnviando(true);
+        setErrorEnvio("");
+
+        let idPedido = null;
+        try {
+            const res = await conLimite(guardarPedido(), ESPERA_WHATSAPP);
+            const cuerpo = await res.json().catch(() => null);
+
+            if (res.status >= 400 && res.status < 500) {
+                pestaña?.close();
+                await mostrarRechazo(res.status, cuerpo?.error);
+                return;
+            }
+            idPedido = cuerpo?.pedido ?? null;
+        } catch {
+            // Sin red o tardo demasiado: el pedido va entero en el mensaje.
+        }
+
+        const url = urlWhatsApp(
+            armarMensajePedido(itemsAPagar, datos, cotizacion, idPedido, cupon)
+        );
+        vaciarCarrito();
+        limpiarDatosCheckout();
+
+        if (irAWhatsApp(pestaña, url)) {
+            window.location.href = idPedido ? `/pedido/${idPedido}` : "/";
         }
     }
 
     function confirmarCompra(evento) {
         evento.preventDefault();
-        if (enviando || !validar()) return;
+        if (enviando || !validar(evento.currentTarget)) return;
 
         // Las visitas siguientes arrancan el pixel con estos datos.
         guardarCoincidenciaAvanzada(datos);
@@ -276,11 +378,7 @@ export default function Carrito() {
             window.fbq("init", META_PIXEL_ID, datosCoincidenciaAvanzada(datos));
 
             window.fbq("track", "Lead", {
-                contents: items.map((i) => ({
-                    id: i.slug,
-                    quantity: i.cantidad,
-                })),
-                num_items: cantidad,
+                ...productosDelEvento(items),
                 value: totalAPagar,
                 currency: "USD",
             });
@@ -291,40 +389,7 @@ export default function Carrito() {
             return;
         }
 
-        // Efectivo: sigue por WhatsApp. El pedido se guarda igual para que
-        // quede en el admin, pero sin esperar la respuesta: window.open
-        // despues de un await lo bloquean los navegadores. keepalive hace que
-        // el envio termine aunque esta pagina se cierre o navegue.
-        fetch("/api/checkout", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: cuerpoDelPedido(),
-            keepalive: true,
-        }).catch(() => {});
-
-        const mensaje = armarMensajePedido(items, datos, cotizacion);
-
-        const url = urlWhatsApp(mensaje);
-
-        // Sin "noopener" en las features: con esa opcion window.open devuelve
-        // siempre null y no podriamos saber si la pestaña se abrio. El opener
-        // lo cortamos a mano.
-        const pestaña = window.open(url, "_blank");
-
-        // El pedido ya salio: vaciamos el carrito y borramos el borrador. La
-        // conversacion sigue en WhatsApp.
-        vaciarCarrito();
-        limpiarDatosCheckout();
-
-        if (pestaña) {
-            pestaña.opener = null;
-            window.location.href = "/";
-        } else {
-            // Los navegadores internos de Instagram y Facebook a veces bloquean
-            // la pestaña nueva: abrimos WhatsApp en esta misma para que el
-            // pedido no se pierda.
-            window.location.href = url;
-        }
+        enviarPorWhatsApp();
     }
 
     return (
@@ -438,7 +503,11 @@ export default function Carrito() {
 
                 {enCheckout ? (
                     <CheckoutFormulario
-                        items={items}
+                        items={itemsAPagar}
+                        cupon={cupon}
+                        errorCupon={errorCupon}
+                        validarCupon={validarCupon}
+                        sacarCupon={sacarCupon}
                         cotizacion={cotizacion}
                         enviando={enviando}
                         errorEnvio={errorEnvio}
@@ -487,7 +556,7 @@ export default function Carrito() {
                                 </svg>
 
                                 <p className="text-sm">
-                                    El carrito de compras esta vacío.
+                                    El carrito de compras está vacío.
                                 </p>
                             </div>
                         ) : (
@@ -497,7 +566,9 @@ export default function Carrito() {
                                     className="flex flex-col gap-s"
                                 >
                                     <div className="flex gap-4 items-stretch">
-                                        <div className="w-24 h-24 rounded-xl overflow-hidden shrink-0">
+                                        <div
+                                            className={`w-24 h-24 rounded-xl overflow-hidden shrink-0 ${item.agotado ? "opacity-40" : ""}`}
+                                        >
                                             {item.image ? (
                                                 <img
                                                     src={cloudinaryUrl(
@@ -531,8 +602,16 @@ export default function Carrito() {
                                                     : ""}
                                             </p>
 
+                                            {item.agotado && (
+                                                <p className="text-xs font-medium text-red-400">
+                                                    Ya no está disponible
+                                                </p>
+                                            )}
+
                                             <div className="flex items-center justify-between">
-                                                <div className="flex w-fit items-center gap-2 rounded-xl border border-secondary/15 px-3 py-1">
+                                                <div
+                                                    className={`flex w-fit items-center gap-2 rounded-xl border border-secondary/15 px-3 py-1 ${item.agotado ? "invisible" : ""}`}
+                                                >
                                                     <button
                                                         onClick={() =>
                                                             restarDelCarrito(
@@ -607,12 +686,13 @@ export default function Carrito() {
                                                 </div>
 
                                                 <button
-                                                    onClick={() =>
+                                                    onClick={() => {
+                                                        setErrorEnvio("");
                                                         quitarDelCarrito(
                                                             item.slug,
                                                             item.talle
-                                                        )
-                                                    }
+                                                        );
+                                                    }}
                                                     className="ml-auto cursor-pointer text-sm text-secondary/65 transition-all duration-300 hover:text-secondary"
                                                     aria-label="Eliminar"
                                                 >
@@ -633,23 +713,33 @@ export default function Carrito() {
                             <div className="flex items-center justify-between text-xl font-bold text-secondary">
                                 <span>Total:</span>
 
-                                <span>
-                                    ${totalLista.toLocaleString("es-AR")}
-                                </span>
+                                <span>{formatearUsd(totalLista)}</span>
                             </div>
 
                             <p className="text-right text-xs text-secondary/60">
-                                ($
+                                (
                                 <span className="font-bold">
-                                    {total.toLocaleString("es-AR")}
+                                    {formatearUsd(total)}
                                 </span>{" "}
                                 en efectivo o transferencia)
                             </p>
                         </div>
 
+                        {(errorEnvio || hayAgotados) && (
+                            <p
+                                role="alert"
+                                className="text-sm font-medium text-red-400"
+                            >
+                                {errorEnvio}{" "}
+                                {hayAgotados &&
+                                    "Borrá lo que ya no está disponible para seguir."}
+                            </p>
+                        )}
+
                         <button
                             onClick={iniciarCompra}
-                            className="w-full cursor-pointer rounded-xl bg-primary py-3 font-semibold text-secondary transition-all duration-300 hover:bg-primary-accent"
+                            disabled={hayAgotados}
+                            className="w-full cursor-pointer rounded-xl bg-primary py-3 font-semibold text-secondary transition-all duration-300 hover:bg-primary-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-primary"
                         >
                             Iniciar compra
                         </button>

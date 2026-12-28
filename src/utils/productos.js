@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase.js";
+import { aplicarDescuento, ofertaVigente } from "@/utils/ofertas.js";
 
 export function getSlug(nombre) {
     return (
@@ -35,6 +36,9 @@ function normalizeSupabaseProducts(rows = []) {
                 description: "",
                 precioBase: Number(producto.precio_base ?? 0),
                 esEncargo: Boolean(producto.es_encargo),
+                archivado: Boolean(producto.archivado),
+                oferta: ofertaVigente(producto),
+                ofertaHasta: producto.oferta_hasta ?? null,
                 fallbackImage: producto.imagen_url ?? null,
                 tallesMap: new Map(),
                 imagesMap: new Map(),
@@ -77,22 +81,22 @@ function normalizeSupabaseProducts(rows = []) {
     }
 
     return Array.from(grouped.values()).map((item) => {
-        const talles = Array.from(item.tallesMap.values()).map(
-            ({ nombre, stock, precio }) => ({
-                nombre,
-                stock,
-                precio,
-            })
-        );
+        // Desde aca todos los precios ya son los que se cobran; el original
+        // queda en precioAntes, solo para mostrarlo tachado.
+        const originales = Array.from(item.tallesMap.values());
+        const talles = originales.map(({ nombre, stock, precio }) => ({
+            nombre,
+            stock,
+            precio: aplicarDescuento(precio, item.oferta),
+            ...(item.oferta && { precioAntes: precio }),
+        }));
+        const precioBase = aplicarDescuento(item.precioBase, item.oferta);
         const stock = talles.reduce((sum, talle) => sum + talle.stock, 0);
         const images = Array.from(item.imagesMap.values())
             .sort((a, b) => a.orden - b.orden)
             .map((image) => image.url);
         const image = images[0] ?? item.fallbackImage ?? null;
-        const { priceMin, priceMax } = getRangoDePrecios(
-            talles,
-            item.precioBase
-        );
+        const { priceMin, priceMax } = getRangoDePrecios(talles, precioBase);
 
         return {
             id: item.id,
@@ -108,8 +112,15 @@ function normalizeSupabaseProducts(rows = []) {
             price: priceMin,
             priceMin,
             priceMax,
-            precioBase: item.precioBase,
+            precioBase,
+            // Porcentaje de descuento, 0 si no esta en oferta.
+            oferta: item.oferta,
+            ofertaHasta: item.oferta ? item.ofertaHasta : null,
+            precioAntes: item.oferta
+                ? getRangoDePrecios(originales, item.precioBase).priceMin
+                : null,
             esEncargo: item.esEncargo,
+            archivado: item.archivado,
             stock,
             specs: {
                 talle: talles,
@@ -175,6 +186,9 @@ async function consultarProductos() {
       imagen_url,
       es_encargo,
       categoria,
+      archivado,
+      oferta_porcentaje,
+      oferta_hasta,
       producto_imagen (
         url,
         orden
@@ -200,7 +214,11 @@ async function consultarProductos() {
         throw error;
     }
 
-    return desambiguarSlugs(normalizeSupabaseProducts(data ?? []));
+    // Los archivados se sacan recien despues de armar los slugs: si no, archivar
+    // un producto le cambiaria el link a otro que se llama igual.
+    return desambiguarSlugs(normalizeSupabaseProducts(data ?? [])).filter(
+        (producto) => !producto.archivado
+    );
 }
 
 /**
@@ -245,6 +263,8 @@ export function paraCatalogo(productos) {
             image,
             price,
             priceMax,
+            oferta,
+            precioAntes,
             stock,
             specs,
         }) => ({
@@ -256,6 +276,7 @@ export function paraCatalogo(productos) {
             image,
             price,
             priceMax,
+            ...(oferta && { oferta, precioAntes }),
             stock,
             specs,
         })

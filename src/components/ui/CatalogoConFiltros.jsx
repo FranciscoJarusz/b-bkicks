@@ -8,6 +8,7 @@ import {
 } from "@/utils/talles.js";
 import { precioDeLista } from "@/utils/precios.js";
 import { buscarProductos } from "@/utils/busqueda.js";
+import { getDatosBuscador } from "@/utils/buscador.js";
 
 /** El precio que ve el usuario en la card es el base con el recargo aplicado. */
 function getPrecioMostrado(producto) {
@@ -19,15 +20,19 @@ function getPrecioMaximo(producto) {
     return precioDeLista(producto.priceMax ?? producto.price);
 }
 
+/** Los encargos no tienen stock: se ofrecen todos sus talles. */
 function getTallesDisponibles(producto, mostrarTodosLosTalles = false) {
     return normalizarTalles(producto.specs?.talle)
-        .filter((t) => mostrarTodosLosTalles || t.stock > 0)
+        .filter(
+            (t) => mostrarTodosLosTalles || producto.esEncargo || t.stock > 0
+        )
         .map((t) => formatearTalle(t.nombre));
 }
 
 /**
  * Grilla de productos con panel de filtros. La usan la pagina de busqueda y la
- * de encargos; la diferencia es que solo la primera lee el ?q= de la URL.
+ * de encargos; la diferencia es que solo la primera lee el ?q= de la URL. Al
+ * buscar algo muestra ademas, aparte, los encargos que coinciden.
  *
  * @param {{
  *   productos: object[],
@@ -45,12 +50,15 @@ export default function CatalogoConFiltros({
     titulo = "Todos los productos",
 }) {
     const [q, setQ] = useState("");
+    // null mientras se piden: todavia no sabemos si hay algo para encargar.
+    const [encargos, setEncargos] = useState(null);
     const [marcasSeleccionadas, setMarcasSeleccionadas] = useState([]);
     const [categoriasSeleccionadas, setCategoriasSeleccionadas] = useState([]);
     const [tallesSeleccionados, setTallesSeleccionados] = useState([]);
     const [precioMin, setPrecioMin] = useState("");
     const [precioMax, setPrecioMax] = useState("");
     const [orden, setOrden] = useState("");
+    const [soloOfertas, setSoloOfertas] = useState(false);
     const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
 
     function normalizeText(value) {
@@ -91,8 +99,14 @@ export default function CatalogoConFiltros({
         const params = new URLSearchParams(window.location.search);
         const query = params.get("q")?.trim() ?? "";
         setQ(query);
+        setSoloOfertas(params.has("ofertas"));
+        if (!query) return;
 
-        if (query && typeof window.fbq === "function") {
+        getDatosBuscador().then((datos) =>
+            setEncargos(datos.encargos.map((p) => ({ ...p, esEncargo: true })))
+        );
+
+        if (typeof window.fbq === "function") {
             window.fbq("track", "Search", { search_string: query });
         }
     }, [conBusqueda]);
@@ -102,20 +116,22 @@ export default function CatalogoConFiltros({
 
     // Misma busqueda que las sugerencias del header (src/utils/busqueda.js).
     const porBusqueda = buscarProductos(productosUnicos, q);
+    const encargosPorBusqueda = q ? buscarProductos(encargos ?? [], q) : [];
+    const encontrados = [...porBusqueda, ...encargosPorBusqueda];
 
     // Las opciones salen de lo que devolvio la busqueda, no del catalogo entero,
     // para no ofrecer filtros que dejarian la grilla vacia.
     const marcasDisponibles = [
-        ...new Set(porBusqueda.map((p) => p.marca).filter(Boolean)),
+        ...new Set(encontrados.map((p) => p.marca).filter(Boolean)),
     ].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
 
     const categoriasDisponibles = CATEGORIAS.filter((categoria) =>
-        porBusqueda.some((p) => p.category === categoria.value)
+        encontrados.some((p) => p.category === categoria.value)
     );
 
     const gruposDeTalles = agruparTalles([
         ...new Set(
-            porBusqueda.flatMap((p) =>
+            encontrados.flatMap((p) =>
                 getTallesDisponibles(p, mostrarTodosLosTalles)
             )
         ),
@@ -124,47 +140,54 @@ export default function CatalogoConFiltros({
     const min = precioMin === "" ? null : Number(precioMin);
     const max = precioMax === "" ? null : Number(precioMax);
 
-    const resultados = porBusqueda
-        .filter((p) => {
-            if (
-                marcasSeleccionadas.length > 0 &&
-                !marcasSeleccionadas.includes(p.marca)
-            ) {
+    const hayOfertas = encontrados.some((p) => p.oferta > 0);
+
+    function pasaLosFiltros(p) {
+        if (soloOfertas && !p.oferta) return false;
+
+        if (
+            marcasSeleccionadas.length > 0 &&
+            !marcasSeleccionadas.includes(p.marca)
+        ) {
+            return false;
+        }
+
+        if (
+            categoriasSeleccionadas.length > 0 &&
+            !categoriasSeleccionadas.includes(p.category)
+        ) {
+            return false;
+        }
+
+        if (tallesSeleccionados.length > 0) {
+            const talles = getTallesDisponibles(p, mostrarTodosLosTalles);
+            if (!tallesSeleccionados.some((t) => talles.includes(t))) {
                 return false;
             }
+        }
 
-            if (
-                categoriasSeleccionadas.length > 0 &&
-                !categoriasSeleccionadas.includes(p.category)
-            ) {
-                return false;
-            }
+        // Un producto entra si alguno de sus talles cae en el rango, no
+        // solo el mas barato.
+        const desde = getPrecioMostrado(p);
+        const hasta = getPrecioMaximo(p);
+        if (min != null && Number.isFinite(min) && hasta < min) return false;
+        if (max != null && Number.isFinite(max) && desde > max) return false;
 
-            if (tallesSeleccionados.length > 0) {
-                const talles = getTallesDisponibles(p, mostrarTodosLosTalles);
-                if (!tallesSeleccionados.some((t) => talles.includes(t))) {
-                    return false;
-                }
-            }
+        return true;
+    }
 
-            // Un producto entra si alguno de sus talles cae en el rango, no
-            // solo el mas barato.
-            const desde = getPrecioMostrado(p);
-            const hasta = getPrecioMaximo(p);
-            if (min != null && Number.isFinite(min) && hasta < min)
-                return false;
-            if (max != null && Number.isFinite(max) && desde > max)
-                return false;
+    function porPrecio(a, b) {
+        if (orden === "asc") return getPrecioMostrado(a) - getPrecioMostrado(b);
+        if (orden === "desc")
+            return getPrecioMostrado(b) - getPrecioMostrado(a);
+        return 0;
+    }
 
-            return true;
-        })
-        .sort((a, b) => {
-            if (orden === "asc")
-                return getPrecioMostrado(a) - getPrecioMostrado(b);
-            if (orden === "desc")
-                return getPrecioMostrado(b) - getPrecioMostrado(a);
-            return 0;
-        });
+    const resultados = porBusqueda.filter(pasaLosFiltros).sort(porPrecio);
+    const paraEncargar = encargosPorBusqueda
+        .filter(pasaLosFiltros)
+        .sort(porPrecio);
+    const buscando = Boolean(q) && encargos === null;
 
     const resultadoKeys = new Set(resultados.map(getDedupKey));
 
@@ -203,9 +226,19 @@ export default function CatalogoConFiltros({
         setPrecioMin("");
         setPrecioMax("");
         setOrden("");
+        setSoloOfertas(false);
     }
 
     const chips = [
+        ...(soloOfertas
+            ? [
+                  {
+                      key: "ofertas",
+                      label: "En oferta",
+                      quitar: () => setSoloOfertas(false),
+                  },
+              ]
+            : []),
         ...marcasSeleccionadas.map((marca) => ({
             key: `marca-${marca}`,
             label: marca,
@@ -293,6 +326,19 @@ export default function CatalogoConFiltros({
                             <span className="sr-only">Quitar filtro</span>
                         </button>
                     ))}
+                </div>
+            )}
+
+            {hayOfertas && (
+                <div className="flex flex-col border-t border-black/10 pt-5">
+                    <button
+                        type="button"
+                        aria-pressed={soloOfertas}
+                        onClick={() => setSoloOfertas((prev) => !prev)}
+                        className={`${botonOpcion(soloOfertas)} self-start`}
+                    >
+                        En oferta
+                    </button>
                 </div>
             )}
 
@@ -472,13 +518,19 @@ export default function CatalogoConFiltros({
                 </a>
 
                 <h1 className="text-3xl font-bold text-primary">
-                    {q ? `Resultados para "${q}"` : titulo}
+                    {q
+                        ? `Resultados para "${q}"`
+                        : soloOfertas
+                          ? "Ofertas"
+                          : titulo}
                 </h1>
                 <p className="text-black mt-1 text-sm">
                     {resultados.length}{" "}
                     {resultados.length === 1
                         ? "producto encontrado"
                         : "productos encontrados"}
+                    {paraEncargar.length > 0 &&
+                        ` y ${paraEncargar.length} para encargar`}
                 </p>
             </div>
 
@@ -508,7 +560,11 @@ export default function CatalogoConFiltros({
                 <div className="flex flex-1 flex-col gap-10">
                     {resultados.length === 0 && (
                         <p className="text-black">
-                            {q ? (
+                            {buscando ? (
+                                "Buscando..."
+                            ) : paraEncargar.length > 0 ? (
+                                "No lo tenemos en stock, pero lo podés encargar."
+                            ) : q ? (
                                 <>
                                     No se encontraron productos para "
                                     <span className="text-black font-semibold">
@@ -538,25 +594,55 @@ export default function CatalogoConFiltros({
                         </div>
                     )}
 
-                    {q && resultados.length === 0 && sugerencias.length > 0 && (
+                    {paraEncargar.length > 0 && (
                         <div className="flex flex-col gap-6">
-                            <h2 className="text-2xl font-bold text-black">
-                                Sugerencias
-                            </h2>
+                            <div className="flex flex-col gap-1">
+                                <h2 className="text-2xl font-bold text-black">
+                                    {resultados.length > 0
+                                        ? "También para encargar"
+                                        : "Para encargar"}
+                                </h2>
+                                <p className="text-sm text-black/60">
+                                    Los pedimos para vos: llegan en 15 a 20
+                                    días.
+                                </p>
+                            </div>
                             <div className="grid grid-cols-2 lg:grid-cols-3 gap-10 lg:gap-16">
-                                {sugerencias.map((p) => (
+                                {paraEncargar.map((p) => (
                                     <Card
                                         key={getRenderKey(p)}
                                         producto={p}
-                                        basePath={basePath}
-                                        mostrarTodosLosTalles={
-                                            mostrarTodosLosTalles
-                                        }
+                                        basePath="/encargos"
+                                        mostrarTodosLosTalles
                                     />
                                 ))}
                             </div>
                         </div>
                     )}
+
+                    {q &&
+                        !buscando &&
+                        resultados.length === 0 &&
+                        paraEncargar.length === 0 &&
+                        sugerencias.length > 0 && (
+                            <div className="flex flex-col gap-6">
+                                <h2 className="text-2xl font-bold text-black">
+                                    Sugerencias
+                                </h2>
+                                <div className="grid grid-cols-2 lg:grid-cols-3 gap-10 lg:gap-16">
+                                    {sugerencias.map((p) => (
+                                        <Card
+                                            key={getRenderKey(p)}
+                                            producto={p}
+                                            basePath={basePath}
+                                            mostrarTodosLosTalles={
+                                                mostrarTodosLosTalles
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                 </div>
             </div>
         </div>

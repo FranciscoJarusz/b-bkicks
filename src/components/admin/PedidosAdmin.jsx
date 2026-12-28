@@ -3,19 +3,17 @@ import { supabase } from "@/lib/supabase.js";
 import { formatearTalle } from "@/utils/talles.js";
 import { normalizarTelefono } from "@/utils/meta.js";
 import { DATOS_DE_PAGO } from "@/config.js";
-import { ENTREGAS, getMedioDePago } from "@/utils/pedido.js";
+import {
+    ENTREGAS,
+    MEDIOS_A_COORDINAR,
+    getMedioDePago,
+    pedidoVencido,
+    venceReserva,
+} from "@/utils/pedido.js";
 import Encabezado from "@/components/admin/Encabezado.jsx";
+import EncargosPedidos from "@/components/admin/EncargosPedidos.jsx";
 import { BOTON as ESTILO, TARJETA } from "@/components/admin/lib/estilos.js";
-
-// "Por confirmar" primero: hay alguien esperando que se revise su
-// transferencia. Despues lo que hay que preparar.
-const FILTROS = [
-    { id: "por-confirmar", label: "Por confirmar" },
-    { id: "pagado", label: "Para despachar" },
-    { id: "entregado", label: "Entregados" },
-    { id: "pendiente", label: "Sin pagar" },
-    { id: "todos", label: "Todos" },
-];
+import { FILTROS, filtrarPedidos } from "@/components/admin/lib/pedidos.js";
 
 const ETIQUETAS = {
     pendiente: { texto: "Sin pagar", clase: "bg-black/5 text-black/60" },
@@ -24,11 +22,8 @@ const ETIQUETAS = {
     cancelado: { texto: "Cancelado", clase: "bg-red-50 text-red-700" },
 };
 
-// Un pedido sin pagar y sin comprobante, pasadas 48 horas, es un carrito
-// abandonado: deja de verse en "Sin pagar" (sigue en "Todos").
-const HORAS_SIN_PAGAR = 48;
-
-const LIMITE = 100;
+// Cuantos se traen por vez; "Ver más" suma otra tanda.
+const TANDA = 100;
 
 const TITULO_BLOQUE =
     "text-xs font-semibold uppercase tracking-[0.2em] text-black/50";
@@ -107,44 +102,54 @@ function formatearFecha(iso) {
     });
 }
 
-function consultaDe(filtro) {
-    let consulta = supabase
-        .from("pedido")
-        .select("*")
-        .order("creado", { ascending: false })
-        .limit(LIMITE);
+/** Lo que dice la etiqueta de arriba a la derecha de cada pedido. */
+function getEtiqueta(pedido) {
+    const etiqueta = ETIQUETAS[pedido.estado] ?? ETIQUETAS.pendiente;
+    if (pedido.estado !== "pendiente") return etiqueta;
 
-    if (filtro === "por-confirmar") {
-        return consulta
-            .eq("estado", "pendiente")
-            .not("comprobante_path", "is", null);
+    if (pedido.comprobante_path) {
+        return { ...etiqueta, texto: "Comprobante subido" };
     }
-    if (filtro === "pendiente") {
-        const desde = new Date(
-            Date.now() - HORAS_SIN_PAGAR * 60 * 60 * 1000
-        ).toISOString();
-        return consulta
-            .eq("estado", "pendiente")
-            .is("comprobante_path", null)
-            .gte("creado", desde);
+    if (pedidoVencido(pedido)) return { ...etiqueta, texto: "Vencido" };
+    if (MEDIOS_A_COORDINAR.includes(pedido.medio_pago)) {
+        return { ...etiqueta, texto: "A coordinar" };
     }
-    if (filtro !== "todos") return consulta.eq("estado", filtro);
-
-    return consulta;
+    return etiqueta;
 }
 
-export default function PedidosAdmin() {
+/**
+ * @param {{
+ *   conteos: Record<string, number | null>,
+ *   actualizarConteos: () => void,
+ * }} props los lleva AdminPanel, que tambien los muestra en la pestaña
+ */
+export default function PedidosAdmin({ conteos, actualizarConteos }) {
     const [filtro, setFiltro] = useState("por-confirmar");
     const [pedidos, setPedidos] = useState([]);
     const [status, setStatus] = useState("Cargando pedidos...");
     const [actualizando, setActualizando] = useState("");
     const [recarga, setRecarga] = useState(0);
+    const [limite, setLimite] = useState(TANDA);
+
+    const enEncargos = filtro === "encargos";
 
     useEffect(() => {
         let vigente = true;
+        if (enEncargos) {
+            setPedidos([]);
+            setStatus("");
+            return;
+        }
         setStatus("Cargando pedidos...");
 
-        consultaDe(filtro).then(({ data, error }) => {
+        filtrarPedidos(
+            supabase
+                .from("pedido")
+                .select("*")
+                .order("creado", { ascending: false })
+                .limit(limite),
+            filtro
+        ).then(({ data, error }) => {
             if (!vigente) return;
             if (error) {
                 setStatus(
@@ -159,11 +164,21 @@ export default function PedidosAdmin() {
         return () => {
             vigente = false;
         };
-    }, [filtro, recarga]);
+    }, [filtro, recarga, limite]);
+
+    useEffect(() => {
+        actualizarConteos();
+    }, [recarga]);
+
+    function elegirFiltro(id) {
+        setFiltro(id);
+        setLimite(TANDA);
+    }
 
     // Con un filtro puesto, un pedido que cambio de estado ya no pertenece a
     // esta lista.
     function reflejarEstado(pedido, estado) {
+        actualizarConteos();
         setPedidos((lista) =>
             filtro === "todos"
                 ? lista.map((p) => (p.id === pedido.id ? { ...p, estado } : p))
@@ -265,6 +280,7 @@ export default function PedidosAdmin() {
             await pedirAlServidor("/api/pedido-borrar", pedido);
 
             setPedidos((lista) => lista.filter((p) => p.id !== pedido.id));
+            actualizarConteos();
             setStatus(`Pedido de ${pedido.cliente.nombre} borrado.`);
         } catch (error) {
             setStatus(
@@ -291,9 +307,9 @@ export default function PedidosAdmin() {
                     </button>
                 }
             >
-                Los pagos con MercadoPago se confirman solos. Las
-                transferencias, revisá que haya entrado la plata y confirmalas:
-                recién ahí se descuenta el stock.
+                Los pagos con MercadoPago se confirman solos. El resto
+                (transferencias, efectivo, PayPal), revisá que haya entrado la
+                plata y confirmalo: recién ahí se descuenta el stock.
             </Encabezado>
 
             <div className="flex flex-wrap gap-2">
@@ -301,7 +317,8 @@ export default function PedidosAdmin() {
                     <button
                         key={opcion.id}
                         type="button"
-                        onClick={() => setFiltro(opcion.id)}
+                        onClick={() => elegirFiltro(opcion.id)}
+                        aria-pressed={filtro === opcion.id}
                         className={`rounded-2xl px-4 py-2 text-sm font-semibold transition-all duration-300 cursor-pointer ${
                             filtro === opcion.id
                                 ? "bg-black text-secondary"
@@ -309,6 +326,11 @@ export default function PedidosAdmin() {
                         }`}
                     >
                         {opcion.label}
+                        {conteos[opcion.id] > 0 && (
+                            <span className="ml-1.5 opacity-60">
+                                {conteos[opcion.id]}
+                            </span>
+                        )}
                     </button>
                 ))}
             </div>
@@ -322,7 +344,14 @@ export default function PedidosAdmin() {
                 </p>
             )}
 
-            {!status && pedidos.length === 0 && (
+            {enEncargos && (
+                <EncargosPedidos
+                    key={recarga}
+                    actualizarConteos={actualizarConteos}
+                />
+            )}
+
+            {!enEncargos && !status && pedidos.length === 0 && (
                 <p className="text-sm text-black/50">
                     No hay pedidos en esta lista.
                 </p>
@@ -342,6 +371,16 @@ export default function PedidosAdmin() {
                     />
                 ))}
             </ul>
+
+            {pedidos.length >= limite && (
+                <button
+                    type="button"
+                    onClick={() => setLimite((n) => n + TANDA)}
+                    className={`${ESTILO.contorno} self-center`}
+                >
+                    Ver más
+                </button>
+            )}
         </div>
     );
 }
@@ -356,12 +395,24 @@ function TarjetaPedido({
     avisar,
 }) {
     const { cliente } = pedido;
-    const etiqueta = ETIQUETAS[pedido.estado] ?? ETIQUETAS.pendiente;
+    const etiqueta = getEtiqueta(pedido);
+    const vencido = pedidoVencido(pedido);
+    // Pago con el plazo vencido: puede haber transferido con el dolar viejo.
+    const comprobanteTarde =
+        pedido.estado === "pendiente" &&
+        pedido.comprobante_subido &&
+        new Date(pedido.comprobante_subido) > venceReserva(pedido);
     const entrega = ENTREGAS.find((e) => e.id === cliente.entrega)?.label;
     const medio = getMedioDePago(pedido.medio_pago)?.label ?? pedido.medio_pago;
     const whatsapp = `https://wa.me/${normalizarTelefono(cliente.telefono)}`;
     const esMercadoPago = pedido.medio_pago === "mercadopago";
     const pendiente = pedido.estado === "pendiente";
+    // Entro plata por MercadoPago pero el pedido no se confirmo solo (monto
+    // distinto, o estaba descartado): lo resuelve el admin.
+    const pagoParaRevisar =
+        esMercadoPago &&
+        pedido.mp_estado === "approved" &&
+        ["pendiente", "cancelado"].includes(pedido.estado);
 
     async function verComprobante() {
         // La pestaña se abre ya, en el click: despues de un await el navegador
@@ -413,11 +464,26 @@ function TarjetaPedido({
                 <span
                     className={`rounded-full px-3 py-1 text-xs font-semibold ${etiqueta.clase}`}
                 >
-                    {pendiente && pedido.comprobante_path
-                        ? "Comprobante subido"
-                        : etiqueta.texto}
+                    {etiqueta.texto}
                 </span>
             </div>
+
+            {comprobanteTarde && (
+                <p className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:px-5">
+                    Subió el comprobante con el pedido vencido. Fijate que el
+                    monto siga estando bien antes de confirmar.
+                </p>
+            )}
+
+            {pagoParaRevisar && (
+                <p className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:px-5">
+                    Entró un pago por MercadoPago que no se confirmó solo.
+                    Revisá en MercadoPago el pago #{pedido.mp_payment_id}
+                    {pendiente
+                        ? " y, si está bien, confirmalo."
+                        : " y, si lo vas a entregar, recuperá el pedido."}
+                </p>
+            )}
 
             <div className="grid gap-5 px-4 py-4 sm:px-5 md:grid-cols-2 md:gap-8">
                 <div className="flex flex-col gap-3">
@@ -472,12 +538,29 @@ function TarjetaPedido({
                                     titulo="Dirección"
                                     valor={cliente.direccion}
                                 />
+                                {/* Los pedidos viejos no la tienen. */}
+                                <Dato
+                                    titulo="Localidad"
+                                    valor={[
+                                        cliente.localidad,
+                                        cliente.provincia,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(", ")}
+                                />
                                 <Dato
                                     titulo="Código postal"
                                     valor={cliente.codigoPostal?.toUpperCase()}
                                 />
                                 <Dato titulo="DNI" valor={cliente.dni} />
                             </>
+                        )}
+                        <Dato titulo="Código" valor={pedido.cupon} />
+                        {pedido.recordatorio && pendiente && (
+                            <Dato
+                                titulo="Recordatorio"
+                                valor={`Enviado ${formatearFecha(pedido.recordatorio)}`}
+                            />
                         )}
                         {pedido.mp_payment_id && (
                             <Dato
@@ -500,7 +583,7 @@ function TarjetaPedido({
             {/* La accion principal primero; descartar queda aparte, a la
                 derecha, para no tocarlo sin querer. */}
             <div className="flex flex-wrap items-center gap-2 border-t border-black/10 bg-black/2 px-4 py-4 sm:px-5">
-                {pendiente && !esMercadoPago && (
+                {pendiente && (!esMercadoPago || pagoParaRevisar) && (
                     <button
                         type="button"
                         disabled={ocupado}
@@ -545,14 +628,28 @@ function TarjetaPedido({
                     Escribirle por WhatsApp
                 </a>
 
-                {pendiente && pedido.medio_pago in DATOS_DE_PAGO && (
+                {pendiente &&
+                    !vencido &&
+                    pedido.medio_pago in DATOS_DE_PAGO && (
+                        <button
+                            type="button"
+                            onClick={copiarLinkDePago}
+                            className={BOTONES.consulta}
+                        >
+                            <Icono nombre="link" />
+                            Copiar link de pago
+                        </button>
+                    )}
+
+                {pedido.estado === "cancelado" && (
                     <button
                         type="button"
-                        onClick={copiarLinkDePago}
-                        className={BOTONES.consulta}
+                        disabled={ocupado}
+                        onClick={() => cambiarEstado(pedido, "pendiente")}
+                        className={BOTONES.deshacer}
                     >
-                        <Icono nombre="link" />
-                        Copiar link de pago
+                        <Icono nombre="deshacer" />
+                        Recuperar pedido
                     </button>
                 )}
 

@@ -74,24 +74,84 @@ export async function replaceProductImages(productId, imageUrls) {
 export async function appendProductImages(producto, imageUrls) {
     if (imageUrls.length === 0) return;
 
-    const existing = [...(producto.producto_imagen ?? [])].sort(
-        (a, b) => (a.orden ?? 0) - (b.orden ?? 0)
-    );
-    const payload = imageUrls.map((url, index) => ({
+    const existentes = producto.producto_imagen ?? [];
+    const siguiente =
+        Math.max(-1, ...existentes.map((imagen) => imagen.orden ?? 0)) + 1;
+    // Los productos viejos tienen la foto solo en imagen_url: sin anotarla
+    // tambien aca, la primera que se agrega la taparia.
+    const urls =
+        existentes.length === 0 && producto.imagen_url
+            ? [producto.imagen_url, ...imageUrls]
+            : imageUrls;
+    const payload = urls.map((url, index) => ({
         id_producto: producto.id_producto,
         url,
-        orden: existing.length + index,
+        orden: siguiente + index,
     }));
 
     const { error } = await supabase.from("producto_imagen").insert(payload);
     if (error) throw error;
 
     if (!producto.imagen_url) {
-        const { error: updateError } = await supabase
-            .from("producto")
-            .update({ imagen_url: imageUrls[0] })
-            .eq("id_producto", producto.id_producto);
+        await guardarPrincipal(producto, imageUrls[0]);
+    }
+}
 
-        if (updateError) throw updateError;
+async function guardarPrincipal(producto, url) {
+    const { error } = await supabase
+        .from("producto")
+        .update({ imagen_url: url })
+        .eq("id_producto", producto.id_producto);
+    if (error) throw error;
+}
+
+/**
+ * Guarda el orden de las fotos; la primera es la principal.
+ *
+ * @param {object} producto
+ * @param {{ id_imagen: number, url: string, orden: number }[]} imagenes ya en
+ *   el orden nuevo
+ */
+export async function ordenarImagenes(producto, imagenes) {
+    const respuestas = await Promise.all(
+        imagenes
+            .map((imagen, orden) => ({ ...imagen, nuevo: orden }))
+            .filter(({ orden, nuevo }) => orden !== nuevo)
+            .map(({ id_imagen, nuevo }) =>
+                supabase
+                    .from("producto_imagen")
+                    .update({ orden: nuevo })
+                    .eq("id_imagen", id_imagen)
+            )
+    );
+    const fallo = respuestas.find(({ error }) => error);
+    if (fallo) throw fallo.error;
+
+    await guardarPrincipal(producto, imagenes[0]?.url ?? null);
+}
+
+export async function borrarImagen(producto, imagen, imagenes) {
+    const { error } = await supabase
+        .from("producto_imagen")
+        .delete()
+        .eq("id_imagen", imagen.id_imagen);
+    if (error) throw error;
+
+    await ordenarImagenes(
+        producto,
+        imagenes.filter((otra) => otra.id_imagen !== imagen.id_imagen)
+    );
+}
+
+/** El mismo cambio en uno o varios productos. */
+export async function actualizarProductos(ids, cambios) {
+    const { data, error } = await supabase
+        .from("producto")
+        .update(cambios)
+        .in("id_producto", ids)
+        .select("id_producto");
+    if (error) throw error;
+    if (data.length !== ids.length) {
+        throw new Error("Algunos productos ya no existen.");
     }
 }

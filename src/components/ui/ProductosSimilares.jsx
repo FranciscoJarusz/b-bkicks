@@ -23,7 +23,7 @@ export default function ProductosSimilares({ producto, productos = [] }) {
             <h2 className="text-2xl font-bold text-black">
                 Más de {producto.marca}
             </h2>
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-20">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-10">
                 {similares.map((p) => (
                     <Card key={p.slug} producto={p} />
                 ))}

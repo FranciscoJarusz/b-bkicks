@@ -24,6 +24,10 @@ export const GET: APIRoute = async ({ site, url }) => {
         { path: "/", priority: "1.0" },
         { path: "/busqueda", priority: "0.7" },
         { path: "/encargos", priority: "0.7" },
+        { path: "/terminos", priority: "0.2" },
+        { path: "/cambios", priority: "0.2" },
+        { path: "/privacidad", priority: "0.2" },
+        { path: "/arrepentimiento", priority: "0.2" },
         ...dedupBySlug(productos).map((p) => ({
             path: `/productos/${p.slug}`,
             priority: "0.8",

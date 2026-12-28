@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { supabase } from "@/lib/supabase.js";
-import { CATEGORIAS } from "@/utils/categorias.js";
-import { cloudinaryUrl } from "@/utils/cloudinary.js";
-import SelectMenu from "@/components/ui/SelectMenu.jsx";
+import { ofertaVigente } from "@/utils/ofertas.js";
+import DatosProducto from "@/components/admin/DatosProducto.jsx";
+import FormularioOferta from "@/components/admin/FormularioOferta.jsx";
+import FotosProducto from "@/components/admin/FotosProducto.jsx";
 import { precioSugerido } from "@/components/admin/lib/formato.js";
-import { uploadFiles } from "@/components/admin/lib/imagenes.js";
+import { cambiosDeVariante } from "@/components/admin/lib/variantes.js";
 import {
+    actualizarProductos,
     getOrCreateSize,
-    appendProductImages,
 } from "@/components/admin/lib/datos.js";
 import {
     BOTON,
@@ -28,12 +29,11 @@ const COLUMNAS_TALLE = {
 };
 
 /**
- * Lo que se abre con "Editar": talles con su stock y precio, categoria e
- * imagenes. Cada cambio se guarda por separado y despues se recarga la lista.
+ * Lo que se abre con "Editar": talles con su stock y precio, datos, oferta,
+ * fotos y donde se muestra. Cada cambio se guarda por separado.
  */
 export default function ProductoEditor({
     producto,
-    imagenes,
     esEncargo,
     token,
     avisar,
@@ -43,33 +43,88 @@ export default function ProductoEditor({
 }) {
     const [pendingKey, setPendingKey] = useState("");
     const [newVariant, setNewVariant] = useState(initialVariantForm);
-    const [archivos, setArchivos] = useState([]);
-    const [archivosKey, setArchivosKey] = useState(0);
 
     const id = producto.id_producto;
     const columnas = esEncargo ? COLUMNAS_TALLE.encargo : COLUMNAS_TALLE.stock;
 
-    async function saveVariante(talleId, stock, precio) {
-        setPendingKey(`${talleId}`);
+    function editarVariante(talleId, field, value) {
+        onCambiarVariante(talleId, (variante) => ({
+            ...variante,
+            // Lo que habia en la base, para saber que se toco al guardar.
+            _original: variante._original ?? {
+                stock: variante.stock,
+                precio: variante.precio,
+            },
+            [field]: value,
+        }));
+    }
 
-        const { error } = await supabase
-            .from("producto_talle")
-            .update({
-                stock: Number(stock),
-                precio: Number(precio),
-            })
-            .eq("id_producto", id)
-            .eq("id_talle", talleId);
+    /** Deja el talle como esta en la base, sin tocar lo editado en los otros. */
+    function reflejarVariante(talleId, guardada) {
+        onCambiarVariante(talleId, ({ _original, ...variante }) => ({
+            ...variante,
+            ...guardada,
+        }));
+    }
 
-        setPendingKey("");
-
-        if (error) {
-            avisar("No pudimos guardar una de las variantes.");
+    async function saveVariante(variante) {
+        const talleId = variante.id_talle;
+        const { cambios, error: invalido } = cambiosDeVariante(variante);
+        if (invalido) {
+            avisar(invalido);
+            return;
+        }
+        if (Object.keys(cambios).length === 0) {
+            avisar("No hay cambios para guardar.");
             return;
         }
 
-        avisar("Cambios guardados.");
-        await recargar();
+        setPendingKey(`${talleId}`);
+
+        let consulta = supabase
+            .from("producto_talle")
+            .update(cambios)
+            .eq("id_producto", id)
+            .eq("id_talle", talleId);
+        // El stock se guarda solo si sigue siendo el que se veia al editarlo:
+        // si entro una venta en el medio, el numero escrito ya no vale.
+        if ("stock" in cambios) {
+            const { stock } = variante._original;
+            consulta =
+                stock == null
+                    ? consulta.is("stock", null)
+                    : consulta.eq("stock", stock);
+        }
+
+        const { data, error } = await consulta.select("stock, precio");
+        if (error) {
+            setPendingKey("");
+            avisar("No pudimos guardar una de las variantes.");
+            return;
+        }
+        if (data.length > 0) {
+            setPendingKey("");
+            reflejarVariante(talleId, data[0]);
+            avisar("Cambios guardados.");
+            return;
+        }
+
+        const { data: actual } = await supabase
+            .from("producto_talle")
+            .select("stock, precio")
+            .eq("id_producto", id)
+            .eq("id_talle", talleId)
+            .maybeSingle();
+        setPendingKey("");
+
+        if (!actual) {
+            avisar("No se guardó: ese talle ya no existe. Tocá Actualizar.");
+            return;
+        }
+        reflejarVariante(talleId, actual);
+        avisar(
+            `No se guardó: el stock cambió mientras editabas y ahora es ${actual.stock ?? 0}. Revisalo y guardá de nuevo.`
+        );
     }
 
     async function deleteVariante(talleId, stock) {
@@ -97,23 +152,39 @@ export default function ProductoEditor({
         await recargar();
     }
 
-    async function saveCategoria(categoria) {
-        setPendingKey("categoria");
+    /** Cambia algo del producto entero: la oferta, o donde se muestra. */
+    async function guardarProducto(clave, cambios, mensaje) {
+        setPendingKey(clave);
+        try {
+            await actualizarProductos([id], cambios);
+            onCambiarProducto(cambios);
+            avisar(mensaje);
+        } catch (error) {
+            console.error("Error al guardar el producto:", error);
+            avisar("No pudimos guardar el cambio.");
+        } finally {
+            setPendingKey("");
+        }
+    }
 
-        const { error } = await supabase
-            .from("producto")
-            .update({ categoria: categoria || null })
-            .eq("id_producto", id);
-
-        setPendingKey("");
-
-        if (error) {
-            avisar("No pudimos guardar la categoria.");
+    function pasarDeLista() {
+        const destino = esEncargo ? "Catálogo" : "Encargos";
+        const aviso = esEncargo
+            ? "Va a aparecer sin stock hasta que cargues el de cada talle."
+            : "Se va a poder encargar en todos sus talles, sin controlar stock.";
+        if (
+            !window.confirm(
+                `¿Pasar "${producto.nombre}" a ${destino}? ${aviso} Cambia su link.`
+            )
+        ) {
             return;
         }
 
-        onCambiarProducto({ categoria: categoria || null });
-        avisar("Categoria actualizada.");
+        guardarProducto(
+            "lista",
+            { es_encargo: !esEncargo },
+            `"${producto.nombre}" ahora está en ${destino}.`
+        );
     }
 
     async function handleAddVariant(event) {
@@ -150,36 +221,6 @@ export default function ProductoEditor({
         }
     }
 
-    async function handleAddImages() {
-        if (archivos.length === 0) {
-            avisar("Selecciona archivos antes de agregar imagenes.");
-            return;
-        }
-
-        setPendingKey("images");
-
-        try {
-            const uploadedUrls = await uploadFiles(
-                producto.nombre,
-                archivos,
-                token
-            );
-            await appendProductImages(producto, uploadedUrls);
-
-            setArchivos([]);
-            setArchivosKey((prev) => prev + 1);
-            avisar("Imagenes agregadas.");
-            await recargar();
-        } catch (error) {
-            console.error("Error al subir imagenes:", error);
-            avisar(
-                `No pudimos subir las imagenes del producto. ${error?.message ?? ""}`.trim()
-            );
-        } finally {
-            setPendingKey("");
-        }
-    }
-
     return (
         <div className="grid gap-4 border-t border-black/10 bg-black/2 p-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-5">
             <Bloque titulo="Talles y precios">
@@ -206,7 +247,7 @@ export default function ProductoEditor({
                                     columnas={columnas}
                                     pendingKey={pendingKey}
                                     onCambiar={(field, value) =>
-                                        onCambiarVariante(
+                                        editarVariante(
                                             variante.id_talle,
                                             field,
                                             value
@@ -267,71 +308,79 @@ export default function ProductoEditor({
             </Bloque>
 
             <div className="flex flex-col gap-4">
-                <Bloque titulo="Categoría">
-                    <SelectMenu
-                        value={producto.categoria ?? ""}
-                        options={CATEGORIAS}
-                        disabled={pendingKey === "categoria"}
-                        onChange={saveCategoria}
-                        placeholder="Sin categoria"
-                        ariaLabel="Categoria del producto"
+                <Bloque titulo="Datos">
+                    <DatosProducto
+                        producto={producto}
+                        avisar={avisar}
+                        onCambiarProducto={onCambiarProducto}
                     />
                 </Bloque>
 
-                <Bloque titulo={`Imágenes (${imagenes.length})`}>
-                    {imagenes.length > 0 && (
-                        <ul className="flex flex-wrap gap-2">
-                            {imagenes.map((url) => (
-                                <li
-                                    key={url}
-                                    className="size-16 overflow-hidden rounded-xl bg-black/10 ring-1 ring-black/10"
-                                >
-                                    <img
-                                        src={cloudinaryUrl(url, {
-                                            width: 128,
-                                            height: 128,
-                                        })}
-                                        alt=""
-                                        loading="lazy"
-                                        className="h-full w-full object-cover"
-                                    />
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-1">
-                        <label
-                            className={`${BOTON.contorno} min-w-0 font-medium`}
-                        >
-                            <input
-                                key={archivosKey}
-                                type="file"
-                                accept="image/*"
-                                multiple
-                                onChange={(event) =>
-                                    setArchivos(
-                                        Array.from(event.target.files ?? [])
-                                    )
-                                }
-                                className="sr-only"
-                            />
-                            <span className="truncate">
-                                {archivos.length > 0
-                                    ? `${archivos.length} archivo(s) seleccionados`
-                                    : "Elegir archivos"}
-                            </span>
-                        </label>
-                        <button
-                            type="button"
-                            disabled={pendingKey === "images"}
-                            onClick={handleAddImages}
-                            className={BOTON.primario}
-                        >
-                            {pendingKey === "images"
-                                ? "Subiendo..."
-                                : "Agregar imágenes"}
-                        </button>
-                    </div>
+                <Bloque titulo="Oferta">
+                    <p className="text-sm text-black/50">
+                        {ofertaVigente(producto)
+                            ? `Está con ${producto.oferta_porcentaje}% de descuento.`
+                            : producto.oferta_porcentaje
+                              ? "La oferta ya terminó: se vende al precio normal."
+                              : "Rebaja todos los talles. El precio cargado no se toca."}
+                    </p>
+                    <FormularioOferta
+                        key={`${producto.oferta_porcentaje}-${producto.oferta_hasta}`}
+                        porcentaje={producto.oferta_porcentaje}
+                        hasta={producto.oferta_hasta}
+                        puedeSacar={Boolean(producto.oferta_porcentaje)}
+                        guardando={pendingKey === "oferta"}
+                        avisar={avisar}
+                        onGuardar={(cambios) =>
+                            guardarProducto(
+                                "oferta",
+                                cambios,
+                                cambios.oferta_porcentaje
+                                    ? "Oferta guardada."
+                                    : "Oferta sacada."
+                            )
+                        }
+                    />
+                </Bloque>
+
+                <Bloque
+                    titulo={`Fotos (${producto.producto_imagen?.length ?? 0})`}
+                >
+                    <FotosProducto
+                        producto={producto}
+                        token={token}
+                        avisar={avisar}
+                        recargar={recargar}
+                    />
+                </Bloque>
+
+                <Bloque titulo="Dónde se muestra">
+                    <button
+                        type="button"
+                        disabled={pendingKey === "archivar"}
+                        onClick={() =>
+                            guardarProducto(
+                                "archivar",
+                                { archivado: !producto.archivado },
+                                producto.archivado
+                                    ? `"${producto.nombre}" volvió a la tienda.`
+                                    : `"${producto.nombre}" archivado: no se ve en la tienda y lo podés recuperar cuando quieras.`
+                            )
+                        }
+                        className={BOTON.contorno}
+                    >
+                        {producto.archivado
+                            ? "Volver a mostrar"
+                            : "Archivar (ocultar de la tienda)"}
+                    </button>
+                    <button
+                        type="button"
+                        disabled={pendingKey === "lista"}
+                        onClick={pasarDeLista}
+                        className={BOTON.contorno}
+                    >
+                        {esEncargo ? "Pasar a Catálogo" : "Pasar a Encargos"}
+                    </button>
                 </Bloque>
             </div>
         </div>
@@ -407,7 +456,7 @@ function FilaTalle({
                 <button
                     type="button"
                     disabled={guardando}
-                    onClick={() => onGuardar(talleId, variante.stock, precio)}
+                    onClick={() => onGuardar(variante)}
                     className={BOTON.oscuro}
                 >
                     {guardando ? "Guardando..." : "Guardar"}

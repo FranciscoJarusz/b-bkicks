@@ -1,5 +1,11 @@
 ---
-import { urlWhatsApp } from "@/config.js";
+import { WHATSAPP_VISIBLE, urlWhatsApp } from "@/config.js";
+
+const LEGALES = [
+    ["/terminos", "Términos y condiciones"],
+    ["/cambios", "Cambios y devoluciones"],
+    ["/privacidad", "Privacidad"],
+];
 ---
 
 <footer class="bg-black">
@@ -48,7 +54,7 @@ import { urlWhatsApp } from "@/config.js";
                 class="flex flex-col items-center sm:items-end gap-3 text-center sm:text-right"
             >
                 <h2 class="p-1 text-3xl sm:text-4xl font-accent text-secondary">
-                    CONTÁCTANOS
+                    CONTACTANOS
                 </h2>
 
                 <ul class="flex flex-col gap-2 text-secondary text-sm">
@@ -58,7 +64,7 @@ import { urlWhatsApp } from "@/config.js";
                             target="_blank"
                             rel="noopener noreferrer"
                             class="hover:text-primary transition-all duration-300"
-                            >+54 9 11 2532 2786</a
+                            >{WHATSAPP_VISIBLE}</a
                         >
                     </li>
                 </ul>
@@ -66,6 +72,37 @@ import { urlWhatsApp } from "@/config.js";
         </div>
 
         <hr class="w-full mx-auto my-0 text-secondary/20" />
+
+        <nav
+            aria-label="Información legal"
+            class="flex flex-col items-center gap-5 text-sm text-secondary sm:flex-row sm:flex-wrap sm:justify-between"
+        >
+            <ul
+                class="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:gap-6"
+            >
+                {
+                    LEGALES.map(([href, label]) => (
+                        <li>
+                            <a
+                                href={href}
+                                class="hover:text-primary transition-all duration-300"
+                            >
+                                {label}
+                            </a>
+                        </li>
+                    ))
+                }
+            </ul>
+            {
+                /* La Disposicion 954/2025 fija el nombre y que se vea destacado. */
+            }
+            <a
+                href="/arrepentimiento"
+                class="inline-flex min-h-11 items-center rounded-full border border-secondary/40 px-5 font-semibold uppercase transition-all duration-300 hover:border-primary hover:text-primary"
+            >
+                Botón de arrepentimiento
+            </a>
+        </nav>
 
         <div class="w-full text-sm text-secondary">
             <div

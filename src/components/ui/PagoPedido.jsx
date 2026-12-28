@@ -36,12 +36,18 @@ async function comprimir(archivo) {
     }
 }
 
-/** Los datos para pagar (con copiar) y la subida del comprobante. */
+/**
+ * Los datos para pagar (con copiar) y la subida del comprobante. Con el pedido
+ * `vencido` no hay datos, pero el que ya pago puede subir el comprobante igual.
+ * `compra` es lo que se le informa a Meta.
+ */
 export default function PagoPedido({
     pedido,
     datos,
     aviso,
     comprobanteSubido,
+    vencido = false,
+    compra,
 }) {
     const [copiado, setCopiado] = useState("");
     const [subido, setSubido] = useState(comprobanteSubido);
@@ -78,6 +84,11 @@ export default function PagoPedido({
             const cuerpo = await res.json().catch(() => null);
             if (!res.ok) throw new Error(cuerpo?.error);
 
+            // Es lo mas parecido a una compra que vemos desde el navegador en una
+            // transferencia. Una sola vez: volver a subirlo no es otra compra.
+            if (!subido && typeof window.fbq === "function") {
+                window.fbq("track", "Purchase", compra, { eventID: pedido });
+            }
             setSubido(true);
         } catch (e) {
             setError(
@@ -90,7 +101,7 @@ export default function PagoPedido({
 
     return (
         <div className="flex flex-col gap-4">
-            <dl className="grid gap-2 sm:grid-cols-2">
+            <dl className="grid gap-2 empty:hidden sm:grid-cols-2">
                 {datos.map((dato) => (
                     <div
                         key={dato.label}
@@ -139,7 +150,9 @@ export default function PagoPedido({
                     </div>
                 ) : (
                     <p className="text-sm text-black/60">
-                        Cuando hagas el pago, subí el comprobante acá.
+                        {vencido
+                            ? "¿Ya habías pagado? Subí el comprobante y lo revisamos."
+                            : "Cuando hagas el pago, subí el comprobante acá."}
                     </p>
                 )}
 
@@ -147,7 +160,7 @@ export default function PagoPedido({
 
                 <label
                     className={`w-full cursor-pointer rounded-xl py-3 text-center transition-all duration-300 ${
-                        subido
+                        subido || vencido
                             ? "text-sm font-semibold text-black/60 ring-1 ring-black/15 hover:text-black hover:ring-black/30"
                             : "bg-primary font-accent text-2xl uppercase text-secondary hover:bg-primary-accent"
                     } ${subiendo ? "pointer-events-none opacity-60" : ""}`}

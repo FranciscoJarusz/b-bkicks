@@ -5,7 +5,14 @@ import PagoPedido from "@/components/ui/PagoPedido.jsx";
 import { supabaseServidor } from "@/lib/supabase-servidor";
 import { DATOS_DE_PAGO, HORAS_RESERVA, urlWhatsApp } from "@/config.js";
 import { formatearTalle } from "@/utils/talles.js";
-import { getMedioDePago } from "@/utils/pedido.js";
+import {
+    getMedioDePago,
+    numeroDePedido,
+    pedidoVencido,
+    venceReserva,
+} from "@/utils/pedido.js";
+import { formatearUsd } from "@/utils/precios.js";
+import { productosDelEvento } from "@/utils/meta.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -31,21 +38,28 @@ const pago = DATOS_DE_PAGO[pedido.medio_pago as keyof typeof DATOS_DE_PAGO];
 const monto =
     medio?.moneda === "ARS" && pedido.total_ars
         ? `$${Number(pedido.total_ars).toLocaleString("es-AR")}`
-        : `${pedido.medio_pago === "usdt" ? "USDT" : "USD"} ${Number(pedido.total_usd).toLocaleString("es-AR")}`;
+        : pedido.medio_pago === "usdt"
+          ? `USDT ${Number(pedido.total_usd).toLocaleString("es-AR")}`
+          : formatearUsd(pedido.total_usd);
 
-const reservaHasta = new Date(
-    new Date(pedido.creado).getTime() + HORAS_RESERVA * 60 * 60 * 1000
-).toLocaleString("es-AR", {
+const reservaHasta = venceReserva(pedido).toLocaleString("es-AR", {
     timeZone: "America/Argentina/Buenos_Aires",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
 });
 
-const numero = pedido.id.slice(0, 8).toUpperCase();
+// Pasado el plazo no se muestran mas los datos para pagar: el monto en pesos
+// quedo con el dolar de otro dia.
+const vencido = pedidoVencido(pedido);
+
+const numero = numeroDePedido(pedido);
 const whatsapp = urlWhatsApp(
-    `¡Hola B&B KICKS! Te escribo por mi pedido #${numero}.`
+    vencido
+        ? `¡Hola B&B KICKS! Se venció mi pedido #${numero} y lo quiero retomar.`
+        : `¡Hola B&B KICKS! Te escribo por mi pedido #${numero}.`
 );
 
 const TITULOS: Record<string, string> = {
@@ -53,10 +67,13 @@ const TITULOS: Record<string, string> = {
     entregado: "¡PEDIDO ENTREGADO!",
     cancelado: "PEDIDO CANCELADO",
 };
-const esperandoPago = pedido.estado === "pendiente" && Boolean(pago);
-const titulo = esperandoPago
-    ? pago!.titulo.toUpperCase()
-    : (TITULOS[pedido.estado] ?? "PEDIDO RECIBIDO");
+const esperandoPago =
+    pedido.estado === "pendiente" && Boolean(pago) && !vencido;
+const titulo = vencido
+    ? "PEDIDO VENCIDO"
+    : esperandoPago
+      ? pago!.titulo.toUpperCase()
+      : (TITULOS[pedido.estado] ?? "PEDIDO RECIBIDO");
 ---
 
 <Layout
@@ -74,7 +91,7 @@ const titulo = esperandoPago
         <div
             class:list={[
                 "grid w-full gap-8",
-                esperandoPago
+                esperandoPago || vencido
                     ? "lg:grid-cols-2 lg:items-center lg:gap-14"
                     : "mx-auto max-w-md",
             ]}
@@ -153,7 +170,10 @@ const titulo = esperandoPago
                                 "¡Que lo disfrutes! Gracias por comprar en B&B KICKS."}
                             {pedido.estado === "cancelado" &&
                                 "Este pedido se canceló. Si querés retomarlo, escribinos."}
+                            {vencido &&
+                                `Pasaron más de ${HORAS_RESERVA} horas y el precio pudo haber cambiado: no transfieras todavía. Escribinos y lo retomamos.`}
                             {pedido.estado === "pendiente" &&
+                                !vencido &&
                                 "Ya tenemos tu pedido. Te escribimos para coordinar el pago y la entrega."}
                         </p>
                     )
@@ -163,29 +183,50 @@ const titulo = esperandoPago
                     href={whatsapp}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="text-sm text-black/60 underline-offset-4 transition-all duration-300 hover:text-primary hover:underline"
+                    class:list={[
+                        "transition-all duration-300",
+                        vencido
+                            ? "w-full rounded-xl bg-primary py-3 text-center font-accent text-2xl uppercase text-secondary hover:bg-primary-accent"
+                            : "text-sm text-black/60 underline-offset-4 hover:text-primary hover:underline",
+                    ]}
                 >
-                    ¿Dudas? Escribinos por WhatsApp
+                    {
+                        vencido
+                            ? "Retomar por WhatsApp"
+                            : "¿Dudas? Escribinos por WhatsApp"
+                    }
                 </a>
             </div>
 
             {
-                esperandoPago && (
+                (esperandoPago || vencido) && (
                     <div class="flex flex-col gap-3">
                         <PagoPedido
                             client:load
                             pedido={pedido.id}
-                            datos={pago!.datos}
-                            aviso={"aviso" in pago! ? pago!.aviso : null}
+                            vencido={vencido}
+                            compra={{
+                                ...productosDelEvento(pedido.items),
+                                value: Number(pedido.total_usd),
+                                currency: "USD",
+                            }}
+                            datos={vencido ? [] : pago!.datos}
+                            aviso={
+                                !vencido && "aviso" in pago!
+                                    ? pago!.aviso
+                                    : null
+                            }
                             comprobanteSubido={Boolean(
                                 pedido.comprobante_subido
                             )}
                         />
 
-                        <p class="text-xs text-black/45">
-                            Guardá este link: desde acá podés volver a ver los
-                            datos y subir el comprobante.
-                        </p>
+                        {esperandoPago && (
+                            <p class="text-xs text-black/45">
+                                Guardá este link: desde acá podés volver a ver
+                                los datos y subir el comprobante.
+                            </p>
+                        )}
                     </div>
                 )
             }

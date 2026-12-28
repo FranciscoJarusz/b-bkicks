@@ -1,0 +1,76 @@
+---
+// BORRADOR: describe como funciona la tienda hoy. Lo tiene que aprobar Bauty.
+import PaginaLegal from "@/layouts/PaginaLegal.astro";
+import { HORAS_LINK_MERCADOPAGO, HORAS_RESERVA } from "@/config.js";
+---
+
+<PaginaLegal
+    titulo="Términos y condiciones"
+    description="Cómo comprar en B&B KICKS: precios, medios de pago, encargos, entregas y garantía."
+>
+    <h2>Productos</h2>
+    <p>
+        En el catálogo están los productos de entrega inmediata, con los talles
+        que hay en stock. En Encargos están los que compramos a pedido: el
+        tiempo estimado de entrega es de 15 a 20 días y se coordinan por
+        WhatsApp.
+    </p>
+
+    <h2>Precios</h2>
+    <ul>
+        <li>
+            Los precios están en dólares estadounidenses. Cada producto muestra
+            el precio de lista y el precio pagando en efectivo o por
+            transferencia.
+        </li>
+        <li>
+            Lo que se paga en pesos se convierte con la cotización del dólar
+            blue, a su valor de venta. El total en pesos se ve antes de
+            confirmar la compra.
+        </li>
+        <li>
+            Las ofertas valen hasta la fecha que se indica, o mientras estén
+            publicadas. Los códigos de descuento no se suman a los productos que
+            ya están en oferta.
+        </li>
+    </ul>
+
+    <h2>Pagos</h2>
+    <ul>
+        <li>
+            Con MercadoPago, el link de pago vence a las {
+                HORAS_LINK_MERCADOPAGO
+            } horas.
+        </li>
+        <li>
+            Por transferencia o cripto, tenés {HORAS_RESERVA} horas para pagar y subir
+            el comprobante. Pasado ese tiempo el pedido vence y el precio puede cambiar.
+        </li>
+        <li>
+            En efectivo o con PayPal, el pago se coordina por WhatsApp después
+            de hacer el pedido.
+        </li>
+        <li>
+            La compra queda confirmada cuando recibimos el pago. Si un producto
+            se agotó en el medio, te avisamos y te devolvemos lo que pagaste.
+        </li>
+    </ul>
+
+    <h2>Entregas</h2>
+    <p>
+        Enviamos a todo el país. La entrega se coordina por WhatsApp una vez
+        confirmado el pago.
+    </p>
+
+    <h2>Garantía</h2>
+    <p>
+        Los productos tienen la garantía legal de la Ley 24.240: seis meses
+        desde la entrega, o tres meses si el producto es usado.
+    </p>
+
+    <h2>Cambios y arrepentimiento</h2>
+    <p>
+        Podés arrepentirte de la compra dentro de los 10 días corridos. Está
+        explicado en <a href="/cambios">Cambios y devoluciones</a>.
+    </p>
+</PaginaLegal>

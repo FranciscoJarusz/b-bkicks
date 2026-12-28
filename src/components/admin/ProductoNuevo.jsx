@@ -169,6 +169,7 @@ export default function ProductoNuevo({ esEncargo, token, avisar, onCreado }) {
                         }
                         className={INPUT}
                         placeholder="Ej: Nike"
+                        list="marcas-existentes"
                         required
                     />
                 </Campo>

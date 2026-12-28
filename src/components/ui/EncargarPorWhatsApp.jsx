@@ -6,27 +6,73 @@ import {
 } from "@/utils/talles.js";
 import {
     getTalleInicial,
+    precioDeLista,
     precioDelTalle,
     publicarTalleSeleccionado,
 } from "@/utils/precios.js";
+import { productosDelEvento } from "@/utils/meta.js";
+import { numeroDePedido } from "@/utils/pedido.js";
+import { abrirPestaña, conLimite, irAWhatsApp } from "@/utils/whatsapp.js";
 import { urlWhatsApp } from "@/config.js";
+import SelectorTalle from "@/components/ui/SelectorTalle.jsx";
+
+// Anotarlo es un extra: si el servidor tarda, se sigue por WhatsApp sin numero.
+const ESPERA_ENCARGO = 5 * 1000;
 
 export default function EncargarPorWhatsApp({ producto }) {
     const talles = ordenarTalles(normalizarTalles(producto.specs?.talle));
     const [talleSeleccionado, setTalleSeleccionado] = useState(() =>
         getTalleInicial(talles)
     );
+    // Quiso encargar sin elegir talle: se lo marcamos arriba de los talles.
+    const [faltaTalle, setFaltaTalle] = useState(false);
     const [cantidad, setCantidad] = useState(1);
+    const [enviando, setEnviando] = useState(false);
+    const pideTalle = talles.length > 0 && !talleSeleccionado;
     const precio = precioDelTalle(producto, talleSeleccionado);
 
     // El precio de la ficha lo muestra otro island, que se entera por aca.
     useEffect(() => {
-        publicarTalleSeleccionado(producto.slug, precio);
-    }, [producto.slug, precio]);
+        publicarTalleSeleccionado(producto.slug, talleSeleccionado);
+    }, [producto.slug, talleSeleccionado]);
 
-    function enviarEncargo() {
+    async function anotarEncargo() {
+        try {
+            const res = await conLimite(
+                fetch("/api/encargo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        slug: producto.slug,
+                        talle: talleSeleccionado,
+                        cantidad,
+                    }),
+                    keepalive: true,
+                }),
+                ESPERA_ENCARGO
+            );
+            return (await res.json()).encargo ?? null;
+        } catch {
+            return null;
+        }
+    }
+
+    async function enviarEncargo() {
+        if (enviando) return;
+        if (pideTalle) {
+            setFaltaTalle(true);
+            return;
+        }
+
+        const pestaña = abrirPestaña();
+        setEnviando(true);
+        const id = await anotarEncargo();
+        setEnviando(false);
+
         const mensaje =
-            `*Nuevo encargo a través de la tienda online:*\n\n` +
+            (id
+                ? `*Encargo #${numeroDePedido({ id })} de la tienda online:*\n\n`
+                : `*Nuevo encargo a través de la tienda online:*\n\n`) +
             `¡Hola B&B KICKS! Quiero encargar este producto:\n\n` +
             `- *${producto.name}*${producto.marca ? ` (${producto.marca})` : ""}` +
             `${talleSeleccionado ? ` (Talle: *${formatearTalle(talleSeleccionado)}*)` : ""} *x${cantidad}*`;
@@ -35,42 +81,28 @@ export default function EncargarPorWhatsApp({ producto }) {
             window.fbq("track", "Lead", {
                 content_name: producto.name,
                 content_category: producto.category,
-                value: precio * cantidad,
+                ...productosDelEvento([{ slug: producto.slug, cantidad }]),
+                value: precioDeLista(precio) * cantidad,
                 currency: "USD",
             });
         }
 
-        const url = urlWhatsApp(mensaje);
-        window.open(url, "_blank", "noopener,noreferrer");
+        irAWhatsApp(pestaña, urlWhatsApp(mensaje));
     }
 
     return (
         <>
             {talles.length > 0 && (
-                <div className="flex flex-col gap-2 justify-center">
-                    <p className="text-xs font-semibold uppercase text-black/70">
-                        {talleSeleccionado
-                            ? `Talle: ${formatearTalle(talleSeleccionado)}`
-                            : "Talle"}
-                    </p>
-
-                    <div className="flex flex-wrap gap-2">
-                        {talles.map((t) => (
-                            <button
-                                key={t.nombre}
-                                onClick={() => setTalleSeleccionado(t.nombre)}
-                                className={`border text-sm px-3 py-1 uppercase transition-colors cursor-pointer
-                                ${
-                                    talleSeleccionado === t.nombre
-                                        ? "border-primary bg-primary text-secondary"
-                                        : "border-black/10 text-black/50 hover:border-primary hover:text-primary"
-                                }`}
-                            >
-                                {formatearTalle(t.nombre)}
-                            </button>
-                        ))}
-                    </div>
-                </div>
+                <SelectorTalle
+                    talles={talles}
+                    elegido={talleSeleccionado}
+                    onElegir={(nombre) => {
+                        setTalleSeleccionado(nombre);
+                        setFaltaTalle(false);
+                    }}
+                    falta={faltaTalle}
+                    sinControlDeStock
+                />
             )}
 
             <div className="flex items-center gap-3">
@@ -102,7 +134,7 @@ export default function EncargarPorWhatsApp({ producto }) {
                     </span>
 
                     <button
-                        onClick={() => setCantidad((c) => c + 1)}
+                        onClick={() => setCantidad((c) => Math.min(c + 1, 20))}
                         className="w-6 h-6 flex items-center justify-center text-lg cursor-pointer leading-none text-black transition-colors hover:text-primary"
                         aria-label="Sumar uno"
                     >
@@ -125,6 +157,7 @@ export default function EncargarPorWhatsApp({ producto }) {
 
                 <button
                     onClick={enviarEncargo}
+                    disabled={enviando}
                     className="flex flex-1 max-w-sm justify-center items-center gap-3 bg-primary hover:bg-primary-accent text-secondary font-semibold py-2.5 px-4 rounded-xl transition-colors text-sm cursor-pointer"
                 >
                     <svg
@@ -140,7 +173,11 @@ export default function EncargarPorWhatsApp({ producto }) {
                             fill="currentColor"
                         />
                     </svg>
-                    Realizar el encargo
+                    {enviando
+                        ? "Abriendo WhatsApp..."
+                        : pideTalle
+                          ? "Elegí un talle"
+                          : "Realizar el encargo"}
                 </button>
             </div>
         </>

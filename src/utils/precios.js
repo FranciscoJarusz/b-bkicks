@@ -8,6 +8,11 @@ export function precioDeLista(precioBase) {
     return Math.round(Number(precioBase ?? 0) * RECARGO_LISTA);
 }
 
+/** "USD 1.250". En pesos el sitio usa "$", asi que en dolares va la sigla. */
+export function formatearUsd(monto) {
+    return `USD ${Number(monto ?? 0).toLocaleString("es-AR")}`;
+}
+
 /**
  * Precio por talle. La tienda cobra el precio de la fila producto_talle; el
  * precio_base del producto solo se usa como respaldo (productos sin talles
@@ -15,17 +20,25 @@ export function precioDeLista(precioBase) {
  */
 
 /**
- * El talle que viene preseleccionado en la ficha: el primero con stock, para
- * no abrir el producto mostrando "sin stock" habiendo talles disponibles.
+ * El talle con el que abre la ficha. Solo viene elegido si hay uno solo: con
+ * varios lo tiene que elegir el comprador, porque uno puesto por nosotros se
+ * puede comprar sin darse cuenta.
  *
- * @param {{ nombre: string, stock?: number }[]} talles ya ordenados
+ * @param {{ nombre: string }[]} talles
  */
 export function getTalleInicial(talles = []) {
-    return (
-        talles.find((talle) => Number(talle.stock ?? 0) > 0)?.nombre ??
-        talles[0]?.nombre ??
-        null
+    return talles.length === 1 ? talles[0].nombre : null;
+}
+
+/**
+ * Cuanto queda de un talle. Uno que se borro del producto (o un carrito viejo
+ * sin talle) no tiene stock propio: no se puede vender, aunque queden otros.
+ */
+export function stockDelTalle(producto, nombreTalle) {
+    const talle = (producto?.specs?.talle ?? []).find(
+        (t) => t.nombre === nombreTalle
     );
+    return Number(talle?.stock ?? 0);
 }
 
 /**
@@ -49,16 +62,28 @@ export function precioDelTalle(producto, nombreTalle) {
     return precio > 0 ? precio : respaldo;
 }
 
+/** El precio sin la oferta, para mostrarlo tachado. Null si no hay oferta. */
+export function precioAntesDelTalle(producto, nombreTalle) {
+    if (!producto?.oferta) return null;
+
+    const talle = (producto.specs?.talle ?? []).find(
+        (t) => t.nombre === nombreTalle
+    );
+    return Number(talle?.precioAntes ?? producto.precioAntes ?? 0) || null;
+}
+
 /**
  * Avisa al resto de la ficha que cambio el talle elegido. Guardamos ademas el
  * ultimo valor en window porque los islands montan en orden indeterminado y el
  * que muestra el precio puede llegar tarde al evento.
+ *
+ * @param {string} slug
+ * @param {string | null} talle null si todavia no eligio
  */
-export function publicarTalleSeleccionado(slug, precio) {
+export function publicarTalleSeleccionado(slug, talle) {
     if (typeof window === "undefined") return;
 
-    window.__talleSeleccionado = { slug, precio };
-    window.dispatchEvent(
-        new CustomEvent("talle-seleccionado", { detail: { slug, precio } })
-    );
+    const detail = { slug, talle };
+    window.__talleSeleccionado = detail;
+    window.dispatchEvent(new CustomEvent("talle-seleccionado", { detail }));
 }

@@ -51,6 +51,25 @@ export function datosCoincidenciaAvanzada({ nombre, telefono, email }) {
     return avanzados;
 }
 
+/**
+ * Que productos lleva un evento del pixel. content_ids y content_type son lo que
+ * Meta cruza con un catalogo: sin ellos no se puede hacer remarketing de lo que
+ * cada uno miro.
+ *
+ * @param {{ slug: string, cantidad?: number }[]} items
+ */
+export function productosDelEvento(items) {
+    return {
+        content_type: "product",
+        content_ids: items.map((i) => i.slug),
+        contents: items.map((i) => ({
+            id: i.slug,
+            quantity: i.cantidad ?? 1,
+        })),
+        num_items: items.reduce((acc, i) => acc + (i.cantidad ?? 1), 0),
+    };
+}
+
 // sessionStorage: el carrito que se fue a pagar a MercadoPago, para mandar el
 // Purchase cuando vuelve con el pago aprobado.
 export const CLAVE_COMPRA_PENDIENTE = "meta-compra-pendiente";

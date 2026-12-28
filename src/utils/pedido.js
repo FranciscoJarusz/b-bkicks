@@ -2,8 +2,8 @@
 // mensaje que se manda por WhatsApp.
 
 import { formatearTalle } from "@/utils/talles.js";
-import { precioDeLista } from "@/utils/precios.js";
-import { RECARGO_PAYPAL } from "@/config.js";
+import { formatearUsd, precioDeLista } from "@/utils/precios.js";
+import { DATOS_DE_PAGO, HORAS_RESERVA, RECARGO_PAYPAL } from "@/config.js";
 
 /**
  * `precio`: "lista" es el precio general (con recargo) y "base" el de
@@ -77,6 +77,41 @@ export function getMedioDePago(id) {
     return MEDIOS_DE_PAGO.find((medio) => medio.id === id);
 }
 
+/**
+ * Los que no se pagan en la web: ni MercadoPago ni los que tienen datos para
+ * transferir. Hay que arreglar el pago con el cliente por WhatsApp.
+ */
+export const MEDIOS_A_COORDINAR = TODOS_LOS_MEDIOS.map(({ id }) => id).filter(
+    (id) => id !== "mercadopago" && !(id in DATOS_DE_PAGO)
+);
+
+export const PROVINCIAS = [
+    "Buenos Aires",
+    "CABA",
+    "Catamarca",
+    "Chaco",
+    "Chubut",
+    "Córdoba",
+    "Corrientes",
+    "Entre Ríos",
+    "Formosa",
+    "Jujuy",
+    "La Pampa",
+    "La Rioja",
+    "Mendoza",
+    "Misiones",
+    "Neuquén",
+    "Río Negro",
+    "Salta",
+    "San Juan",
+    "San Luis",
+    "Santa Cruz",
+    "Santa Fe",
+    "Santiago del Estero",
+    "Tierra del Fuego",
+    "Tucumán",
+];
+
 export const ENTREGAS = [
     { id: "envio", label: "Envío" },
     { id: "coordinar", label: "Coordinar entrega" },
@@ -88,9 +123,14 @@ export const DATOS_INICIALES = {
     email: "",
     entrega: "",
     direccion: "",
+    localidad: "",
+    provincia: "",
     codigoPostal: "",
     dni: "",
     pago: "",
+    // Codigo de descuento. No es un dato del cliente: se guarda en el borrador
+    // para no pedirlo de nuevo si vuelve atras.
+    cupon: "",
 };
 
 /**
@@ -172,6 +212,14 @@ export function validarCheckout(datos, cotizacion = true) {
             errores.direccion = "Ingresá tu dirección de envío.";
         }
 
+        if (!datos.localidad.trim()) {
+            errores.localidad = "Ingresá tu localidad.";
+        }
+
+        if (!PROVINCIAS.includes(datos.provincia)) {
+            errores.provincia = "Elegí tu provincia.";
+        }
+
         const dni = datos.dni.replace(/\D/g, "");
         if (!dni) {
             errores.dni = "Ingresá tu DNI.";
@@ -198,7 +246,47 @@ export function validarCheckout(datos, cotizacion = true) {
     return errores;
 }
 
-export function armarMensajePedido(items, datos, cotizacion = null) {
+/** Como se nombra un pedido en la web, los mails y WhatsApp: "1A2B3C4D". */
+export function numeroDePedido(pedido) {
+    return pedido.id.slice(0, 8).toUpperCase();
+}
+
+/** Hasta cuando se guarda un pedido que se paga por transferencia o cripto. */
+export function venceReserva(pedido) {
+    return new Date(
+        new Date(pedido.creado).getTime() + HORAS_RESERVA * 60 * 60 * 1000
+    );
+}
+
+/**
+ * Una transferencia que no llego a tiempo. El monto en pesos se calculo con el
+ * dolar de ese dia: pasado el plazo no se puede pagar sin volver a acordarlo.
+ * Con el comprobante subido ya pago, asi que no vence.
+ */
+export function pedidoVencido(pedido, ahora = new Date()) {
+    return (
+        pedido.estado === "pendiente" &&
+        pedido.medio_pago in DATOS_DE_PAGO &&
+        !pedido.comprobante_subido &&
+        venceReserva(pedido) < ahora
+    );
+}
+
+/**
+ * @param {object[]} items
+ * @param {object} datos
+ * @param {number | null} [cotizacion]
+ * @param {string | null} [idPedido] si no se pudo guardar va sin numero
+ * @param {{ codigo: string, porcentaje: number } | null} [cupon] ya aplicado a
+ *   los precios de los items
+ */
+export function armarMensajePedido(
+    items,
+    datos,
+    cotizacion = null,
+    idPedido = null,
+    cupon = null
+) {
     const { totalAPagar, totalARS, precioSegunPago } = calcularTotales(
         items,
         datos.pago,
@@ -207,7 +295,7 @@ export function armarMensajePedido(items, datos, cotizacion = null) {
 
     const lineas = items.map(
         (i) =>
-            `- *${i.name}*${i.talle ? ` (Talle: *${formatearTalle(i.talle)}*)` : ""} *x${i.cantidad}* — $*${(precioSegunPago(i) * i.cantidad).toLocaleString("es-AR")}*`
+            `- *${i.name}*${i.talle ? ` (Talle: *${formatearTalle(i.talle)}*)` : ""} *x${i.cantidad}* — *${formatearUsd(precioSegunPago(i) * i.cantidad)}*`
     );
 
     const medioDePago = getMedioDePago(datos.pago)?.label;
@@ -222,18 +310,24 @@ export function armarMensajePedido(items, datos, cotizacion = null) {
         ...(datos.entrega === "envio"
             ? [
                   `- *Dirección:* ${datos.direccion.trim()}`,
+                  `- *Localidad:* ${datos.localidad.trim()}, ${datos.provincia}`,
                   `- *Código postal:* ${datos.codigoPostal.trim().toUpperCase()}`,
                   `- *DNI:* ${datos.dni.trim()}`,
               ]
             : []),
         `- *Medio de pago:* ${medioDePago}`,
+        ...(cupon
+            ? [`- *Código:* ${cupon.codigo} (-${cupon.porcentaje}%)`]
+            : []),
     ];
 
     return (
-        `*Nuevo pedido a través de la tienda online:*\n\n` +
+        (idPedido
+            ? `*Pedido #${numeroDePedido({ id: idPedido })} de la tienda online:*\n\n`
+            : `*Nuevo pedido a través de la tienda online:*\n\n`) +
         `¡Hola B&B KICKS! Acabo de elegir estos productos en la web:\n\n` +
         lineas.join("\n") +
-        `\n\n*Total: USD ${totalAPagar.toLocaleString("es-AR")}*` +
+        `\n\n*Total: ${formatearUsd(totalAPagar)}*` +
         (totalARS
             ? `\n*Total en pesos: $${totalARS.toLocaleString("es-AR")}* (dólar a $${cotizacion.toLocaleString("es-AR")})`
             : "") +
@@ -244,7 +338,7 @@ export function armarMensajePedido(items, datos, cotizacion = null) {
 
 /** "$585.000 (USD 375)" si se paga en pesos, "USD 375" si en dolares. */
 export function formatearTotalPedido(pedido) {
-    const usd = `USD ${Number(pedido.total_usd).toLocaleString("es-AR")}`;
+    const usd = formatearUsd(pedido.total_usd);
     return pedido.total_ars
         ? `$${Number(pedido.total_ars).toLocaleString("es-AR")} (${usd})`
         : usd;

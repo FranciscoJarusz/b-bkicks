@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+    emailArrepentimiento,
+    emailArrepentimientoRecibido,
     emailComprobante,
     emailPagoConfirmado,
+    emailPagoParaRevisar,
     emailPedidoNuevo,
     emailPedidoPagado,
     emailPedidoRecibido,
-    numeroDePedido,
+    emailRecordatorio,
 } from "@/utils/emails.js";
+import { numeroDePedido } from "@/utils/pedido.js";
 
 const ORIGEN = "https://x.com";
 
@@ -25,6 +29,39 @@ const PEDIDO = {
     total_ars: 375000,
 };
 
+describe("recordatorio y arrepentimiento", () => {
+    it("el recordatorio dice hasta cuando y como pagar", () => {
+        const email = emailRecordatorio(
+            { ...PEDIDO, creado: "2026-08-10T15:00:00Z" },
+            ORIGEN
+        );
+
+        expect(email.texto).toContain("Juan, te guardamos el pedido");
+        expect(email.texto).toMatch(/hasta el 11\/0?8, 12:00/);
+        expect(email.texto).toContain("bautistabrey");
+        expect(email.texto).toContain(`${ORIGEN}/pedido/${PEDIDO.id}`);
+    });
+
+    it("el de arrepentimiento va sin productos ni total", () => {
+        const datos = {
+            nombre: "<b>Ana</b>",
+            email: "ana@mail.com",
+            telefono: "1122334455",
+            pedido: "#3F2A9C1E",
+        };
+        const dueño = emailArrepentimiento(datos, "A-12345678");
+        const cliente = emailArrepentimientoRecibido("A-12345678");
+
+        expect(dueño.texto).toContain("Compra: #3F2A9C1E");
+        expect(dueño.html).not.toContain("<b>Ana");
+        expect(cliente.asunto).toContain("A-12345678");
+        for (const { html, texto } of [dueño, cliente]) {
+            expect(texto).not.toContain("Total");
+            expect(html).not.toMatch(/undefined|null/);
+        }
+    });
+});
+
 describe("emails al dueño", () => {
     it("el de pago aprobado resume el pedido sin datos sensibles", () => {
         const email = emailPedidoPagado(
@@ -41,6 +78,27 @@ describe("emails al dueño", () => {
             expect(contenido).not.toContain("30111222");
             expect(contenido).not.toContain("Siempre Viva");
         }
+    });
+
+    it("el de pago para revisar dice cuanto entro y por que no se confirmo", () => {
+        const pago = {
+            id: 123456,
+            currency_id: "ARS",
+            transaction_amount: 1000,
+        };
+        const textos = ["monto", "cancelado", "duplicado"].map(
+            (motivo) => emailPagoParaRevisar(PEDIDO, pago, motivo, ORIGEN).texto
+        );
+
+        for (const texto of textos) {
+            expect(texto).toContain("Pagó: ARS 1.000");
+            expect(texto).toContain("#123456");
+            expect(texto).not.toContain("undefined");
+            expect(texto).not.toContain("30111222");
+        }
+        expect(textos[0]).toContain("monto no coincide");
+        expect(textos[1]).toContain("descartado");
+        expect(textos[2]).toContain("ya estaba pagado");
     });
 
     it("el de pedido nuevo avisa de cada pedido sin datos sensibles", () => {
@@ -77,7 +135,9 @@ describe("emails al dueño", () => {
 
         expect(email.asunto).toContain("todavía sin pagar");
         expect(email.asunto).toContain("Juan Perez");
-        expect(email.texto).toContain("te llega otro mail con el pago aprobado");
+        expect(email.texto).toContain(
+            "te llega otro mail con el pago aprobado"
+        );
         expect(email.texto).not.toContain("comprobante");
         expect(email.texto).toContain("https://x.com/admin");
     });

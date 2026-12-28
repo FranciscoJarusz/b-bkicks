@@ -19,7 +19,9 @@ Tienda de sneakers y streetwear construida con Astro, React y Supabase.
     - subir imagenes
     - editar stock y precio por talle
     - agregar y borrar talles
-    - borrar uno o varios productos
+    - borrar o archivar uno o varios productos
+    - poner ofertas y crear codigos de descuento
+    - seguir los pedidos y los encargos
 - Importador para cargar `productos.json` a Supabase.
 
 ## Variables de entorno
@@ -32,6 +34,9 @@ PUBLIC_SUPABASE_ANON_KEY=tu_public_anon_key
 PUBLIC_SUPABASE_PRODUCT_IMAGES_BUCKET=productos
 PUBLIC_ADMIN_EMAIL=tu-admin@email.com
 ```
+
+Las demas (MercadoPago, mails, Cloudinary y `CRON_SECRET` para el recordatorio
+de transferencias) estan explicadas en `.env.example`.
 
 ## Scripts
 

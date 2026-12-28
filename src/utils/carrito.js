@@ -1,5 +1,5 @@
 // Carrito guardado en localStorage como:
-// [{ slug, name, marca, category, image, price, talle, cantidad }]
+// [{ slug, name, marca, category, image, price, enOferta, talle, stock, cantidad, agotado? }]
 
 export function getCarrito() {
     if (typeof window === "undefined") return [];
@@ -52,8 +52,9 @@ export function vaciarCarrito() {
 
 /**
  * Pasa al carrito el precio y stock que devolvio /api/carrito. La cantidad se
- * recorta al stock que queda; un producto que ya no existe o se agoto queda
- * como estaba, para no hacerlo desaparecer sin aviso.
+ * recorta al stock que queda. Lo que ya no se puede comprar (se agoto, o se
+ * borro el producto o el talle) queda con `agotado`, para no hacerlo
+ * desaparecer sin aviso.
  *
  * @returns el carrito nuevo, o null si no cambio nada
  */
@@ -64,14 +65,22 @@ export function aplicarPreciosActuales(carrito, actuales) {
         const actual = actuales.find(
             (a) => a.slug === item.slug && a.talle === item.talle
         );
-        if (!actual?.existe) return item;
+        if (!actual) return item;
 
-        const stock = Number(actual.stock ?? 0);
-        const cantidad =
-            stock > 0 ? Math.min(item.cantidad, stock) : item.cantidad;
+        const stock = actual.existe ? Number(actual.stock ?? 0) : 0;
+        if (stock <= 0) {
+            if (item.agotado) return item;
+            cambio = true;
+            return { ...item, stock: 0, agotado: true };
+        }
+
+        const cantidad = Math.min(item.cantidad, stock);
+        const enOferta = Boolean(actual.enOferta);
 
         if (
+            !item.agotado &&
             actual.price === item.price &&
+            enOferta === Boolean(item.enOferta) &&
             stock === item.stock &&
             cantidad === item.cantidad
         ) {
@@ -79,7 +88,8 @@ export function aplicarPreciosActuales(carrito, actuales) {
         }
 
         cambio = true;
-        return { ...item, price: actual.price, stock, cantidad };
+        const { agotado: _agotado, ...resto } = item;
+        return { ...resto, price: actual.price, enOferta, stock, cantidad };
     });
 
     return cambio ? nuevo : null;
@@ -88,7 +98,9 @@ export function aplicarPreciosActuales(carrito, actuales) {
 // El header monta dos carritos (mobile y desktop): una sola consulta por pagina.
 let actualizacion = null;
 
-export function actualizarPreciosCarrito() {
+/** @param {boolean} [forzar] volver a preguntar aunque ya se haya consultado */
+export function actualizarPreciosCarrito(forzar = false) {
+    if (forzar) actualizacion = null;
     actualizacion ??= consultarPreciosActuales();
     return actualizacion;
 }

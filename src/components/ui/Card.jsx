@@ -5,7 +5,7 @@ import {
     ordenarTalles,
 } from "@/utils/talles.js";
 import { cloudinaryUrl } from "@/utils/cloudinary.js";
-import { precioDeLista } from "@/utils/precios.js";
+import { formatearUsd, precioDeLista } from "@/utils/precios.js";
 
 export default function Card({
     producto,
@@ -27,8 +27,13 @@ export default function Card({
         <article className="flex flex-col animate-fade-in-down">
             <a
                 href={href}
-                className="h-50 lg:h-80 object-fit flex items-center justify-center overflow-hidden rounded-xl"
+                className="relative h-50 lg:h-80 object-fit flex items-center justify-center overflow-hidden rounded-xl"
             >
+                {producto.oferta > 0 && (
+                    <span className="pointer-events-none absolute right-2 top-2 z-10 bg-primary px-2 py-1 text-xs font-bold text-secondary lg:text-sm">
+                        -{producto.oferta}%
+                    </span>
+                )}
                 {producto.image ? (
                     <img
                         src={cloudinaryUrl(producto.image, {
@@ -44,7 +49,7 @@ export default function Card({
                         decoding="async"
                     />
                 ) : (
-                    <span className="text-blac/50 text-sm">Sin imagen</span>
+                    <span className="text-black/50 text-sm">Sin imagen</span>
                 )}
             </a>
             <div className="flex flex-1 flex-col gap-2 py-4 lg:flex-row lg:items-end lg:justify-between">
@@ -61,12 +66,18 @@ export default function Card({
                                 Desde{" "}
                             </span>
                         )}
-                        ${precioDeLista(producto.price).toLocaleString("es-AR")}
+                        {formatearUsd(precioDeLista(producto.price))}
                     </span>
+                    {producto.oferta > 0 && (
+                        <s className="text-xs lg:text-sm font-semibold text-black/45">
+                            <span className="sr-only">Antes </span>
+                            {formatearUsd(precioDeLista(producto.precioAntes))}
+                        </s>
+                    )}
                     <span className="text-[10px] lg:text-sm text-black/60">
-                        ($
+                        (
                         <span className="font-bold">
-                            {producto.price.toLocaleString("es-AR")}
+                            {formatearUsd(producto.price)}
                         </span>{" "}
                         en efectivo o transferencia)
                     </span>

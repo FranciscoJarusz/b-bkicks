@@ -1,0 +1,88 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import Header from "@/components/Header.astro";
+import { DATOS_LEGALES, WHATSAPP_VISIBLE, urlWhatsApp } from "@/config.js";
+
+interface Props {
+    titulo: string;
+    description: string;
+}
+
+const { titulo, description } = Astro.props;
+
+// Lo que falte cargar en config.js no se muestra.
+const datos = [
+    ["Titular", DATOS_LEGALES.titular],
+    ["CUIT", DATOS_LEGALES.cuit],
+    ["Domicilio", DATOS_LEGALES.domicilio],
+    ["Email", DATOS_LEGALES.email],
+].filter(([, valor]) => valor);
+---
+
+<Layout title={titulo} description={description} hideCurrencyPopup={true}>
+    <Header />
+
+    <section class="mx-auto max-w-3xl px-6 py-16 sm:px-8">
+        <h1
+            class="font-accent text-4xl uppercase leading-[0.95] text-primary lg:text-6xl"
+        >
+            {titulo}
+        </h1>
+
+        <div class="legal mt-8 text-base leading-7 text-black/75">
+            <slot />
+
+            <h2>Contacto</h2>
+            <p>
+                Consultas y reclamos: atención al cliente de B&B KICKS, por
+                WhatsApp al <a
+                    href={urlWhatsApp()}
+                    target="_blank"
+                    rel="noopener noreferrer">{WHATSAPP_VISIBLE}</a
+                >.
+            </p>
+            {
+                datos.length > 0 && (
+                    <ul>
+                        {datos.map(([label, valor]) => (
+                            <li>
+                                {label}: {valor}
+                            </li>
+                        ))}
+                    </ul>
+                )
+            }
+        </div>
+    </section>
+</Layout>
+
+<style>
+    .legal :global(h2) {
+        margin-top: 2.25rem;
+        font-size: 1.125rem;
+        font-weight: 700;
+        color: #1a1a1a;
+    }
+
+    .legal :global(p),
+    .legal :global(ul) {
+        margin-top: 0.75rem;
+    }
+
+    .legal :global(ul) {
+        list-style: disc;
+        padding-left: 1.25rem;
+    }
+
+    .legal :global(li + li) {
+        margin-top: 0.375rem;
+    }
+
+    .legal :global(p a),
+    .legal :global(li a) {
+        color: #b60807;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+</style>

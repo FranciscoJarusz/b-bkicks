@@ -4,6 +4,17 @@
 // Formato internacional sin "+" ni espacios, como lo pide wa.me.
 export const WHATSAPP_NUMERO = "5491125322786";
 
+export const WHATSAPP_VISIBLE = "+54 9 11 2532 2786";
+
+// Se muestran al pie de las paginas legales. Los tiene que pasar Bauty: con
+// null no aparecen.
+export const DATOS_LEGALES = {
+    titular: null,
+    cuit: null,
+    domicilio: null,
+    email: null,
+};
+
 export const META_PIXEL_ID = "2276558769547146";
 
 // El precio de lista (el general) es el de efectivo/transferencia mas este
@@ -60,9 +71,14 @@ export const DATOS_DE_PAGO = {
     },
 };
 
-// Cuanto tiempo se le reserva el pedido a quien paga por transferencia o
-// cripto. Pasado ese tiempo el pedido deja de verse en "Sin pagar" del admin.
+// Cuanto tiempo tiene para pagar quien elige transferencia o cripto. Pasado ese
+// tiempo /pedido/<id> dice "vencido" y deja de mostrar los datos para pagar.
 export const HORAS_RESERVA = 24;
+
+// Cuanto dura el link de pago de MercadoPago. El monto en pesos queda fijo
+// con el dolar del momento del pedido: sin vencimiento se podria pagar dias
+// despues a una cotizacion vieja.
+export const HORAS_LINK_MERCADOPAGO = 24;
 
 export function urlWhatsApp(mensaje) {
     const base = `https://wa.me/${WHATSAPP_NUMERO}`;
